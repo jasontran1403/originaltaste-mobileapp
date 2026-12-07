@@ -11,6 +11,7 @@ const _kSourceColors = {
   'DINE_IN':     Color(0xFF0891B2),
   'SHOPEE_FOOD': Color(0xFFEE4D2D),
   'GRAB_FOOD':   Color(0xFF00B14F),
+  'XANH_SM':     Color(0xFF00B14F),
   'OFFLINE':     Color(0xFF6366F1),
 };
 
@@ -169,6 +170,7 @@ class _DashboardPieCardState extends State<DashboardPieCard> {
                 xValueMapper:     (m, _) {
                   if (m.label == 'ShopeeFood') return 'Shopee';
                   if (m.label == 'GrabFood')   return 'Grab';
+                  if (m.label == 'Xanh SM')    return 'Xanh SM';
                   return m.label;
                 },
                 yValueMapper:     (m, _) => _getValue(m),

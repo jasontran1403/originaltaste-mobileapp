@@ -4,7 +4,8 @@
 //  - Addon ingredients giờ cũng có field "Định lượng mặc định" (stockDeductPerUnit)
 //  - Map<int, TextEditingController> _deductCtrls quản lý input cho cả variant và addon
 //  - Khi tạo AddonGroupDraft, truyền ingredientDeductMap
-//  - MỚI: mỗi addon có 3 ô giá theo KÊNH BÁN (Tại quán / ShopeeFood / GrabFood).
+//  - MỚI: mỗi addon có 4 ô giá theo KÊNH BÁN
+//    (Tại quán / ShopeeFood / GrabFood / Xanh SM).
 //    Khi thêm addon, cả 3 ô tự điền giá mặc định của nguyên liệu; sửa ô nào thì
 //    kênh đó bán theo giá mới. Giá app thường cao hơn giá tại quán.
 
@@ -68,6 +69,7 @@ class _PosVariantPickerSheetState extends State<PosVariantPickerSheet> {
   final Map<int, TextEditingController> _priceCtrls       = {}; // tại quán
   final Map<int, TextEditingController> _priceShopeeCtrls = {}; // ShopeeFood
   final Map<int, TextEditingController> _priceGrabCtrls   = {}; // GrabFood
+  final Map<int, TextEditingController> _priceXanhSmCtrls = {}; // Xanh SM Ngon
 
   int get _totalSelected => _qtyMap.values.fold(0, (s, q) => s + q);
   Set<int> get _selectedIds =>
@@ -100,6 +102,9 @@ class _PosVariantPickerSheetState extends State<PosVariantPickerSheet> {
         _priceGrabCtrls[id] = TextEditingController(
           text: _formatMoneyInput(e.ingredientAddonPriceGrabMap?[id] ?? def),
         );
+        _priceXanhSmCtrls[id] = TextEditingController(
+          text: _formatMoneyInput(e.ingredientAddonPriceXanhSmMap?[id] ?? def),
+        );
       }
     } else {
       _nameCtrl.text = widget.isAddon ? 'Món thêm' : 'Nhóm 1';
@@ -113,6 +118,7 @@ class _PosVariantPickerSheetState extends State<PosVariantPickerSheet> {
     for (final c in _priceCtrls.values) c.dispose();
     for (final c in _priceShopeeCtrls.values) c.dispose();
     for (final c in _priceGrabCtrls.values) c.dispose();
+    for (final c in _priceXanhSmCtrls.values) c.dispose();
     super.dispose();
   }
 
@@ -124,12 +130,13 @@ class _PosVariantPickerSheetState extends State<PosVariantPickerSheet> {
         .replaceAll(RegExp(r'\.$'), '');
   }
 
-  /// Tạo 3 ô giá cho 1 addon mới thêm, điền sẵn giá mặc định của nguyên liệu.
+  /// Tạo 4 ô giá cho 1 addon mới thêm, điền sẵn giá mặc định của nguyên liệu.
   void _seedPriceCtrls(int id) {
     final def = _formatMoneyInput(_defaultAddonPrice(id));
     _priceCtrls.putIfAbsent(id, () => TextEditingController(text: def));
     _priceShopeeCtrls.putIfAbsent(id, () => TextEditingController(text: def));
     _priceGrabCtrls.putIfAbsent(id, () => TextEditingController(text: def));
+    _priceXanhSmCtrls.putIfAbsent(id, () => TextEditingController(text: def));
   }
 
   /// Giá addon mặc định khai báo ở nguyên liệu (dùng làm hint).
@@ -167,6 +174,7 @@ class _PosVariantPickerSheetState extends State<PosVariantPickerSheet> {
         _priceCtrls[id]?.dispose();       _priceCtrls.remove(id);
         _priceShopeeCtrls[id]?.dispose(); _priceShopeeCtrls.remove(id);
         _priceGrabCtrls[id]?.dispose();   _priceGrabCtrls.remove(id);
+        _priceXanhSmCtrls[id]?.dispose(); _priceXanhSmCtrls.remove(id);
       } else {
         _qtyMap[id] = next;
         _deductCtrls.putIfAbsent(
@@ -241,6 +249,7 @@ class _PosVariantPickerSheetState extends State<PosVariantPickerSheet> {
         _priceCtrls[id]?.dispose();       _priceCtrls.remove(id);
         _priceShopeeCtrls[id]?.dispose(); _priceShopeeCtrls.remove(id);
         _priceGrabCtrls[id]?.dispose();   _priceGrabCtrls.remove(id);
+        _priceXanhSmCtrls[id]?.dispose(); _priceXanhSmCtrls.remove(id);
       }
       _syncAllowRepeat();
     });
@@ -263,11 +272,12 @@ class _PosVariantPickerSheetState extends State<PosVariantPickerSheet> {
       deductMap[id] = (raw != null && raw > 0) ? raw : 1.0;
     }
 
-    // Build 3 map giá addon theo kênh bán (chỉ nhóm addon).
+    // Build 4 map giá addon theo kênh bán (chỉ nhóm addon).
     // Ô trống → không gửi, server fallback về giá tại quán / giá mặc định.
     final Map<int, double> addonPriceMap       = {};
     final Map<int, double> addonPriceShopeeMap = {};
     final Map<int, double> addonPriceGrabMap   = {};
+    final Map<int, double> addonPriceXanhSmMap = {};
 
     if (widget.isAddon) {
       bool ok = true;
@@ -290,6 +300,7 @@ class _PosVariantPickerSheetState extends State<PosVariantPickerSheet> {
       collect(_priceCtrls, addonPriceMap, 'tại quán');
       if (ok) collect(_priceShopeeCtrls, addonPriceShopeeMap, 'ShopeeFood');
       if (ok) collect(_priceGrabCtrls, addonPriceGrabMap, 'GrabFood');
+      if (ok) collect(_priceXanhSmCtrls, addonPriceXanhSmMap, 'Xanh SM');
       if (!ok) return;
     }
 
@@ -308,6 +319,8 @@ class _PosVariantPickerSheetState extends State<PosVariantPickerSheet> {
       ingredientAddonPriceMap: widget.isAddon ? addonPriceMap : null,
       ingredientAddonPriceShopeeMap: widget.isAddon ? addonPriceShopeeMap : null,
       ingredientAddonPriceGrabMap: widget.isAddon ? addonPriceGrabMap : null,
+      ingredientAddonPriceXanhSmMap:
+          widget.isAddon ? addonPriceXanhSmMap : null,
       existingId: widget.existing?.existingId,
     ));
   }
@@ -445,6 +458,7 @@ class _PosVariantPickerSheetState extends State<PosVariantPickerSheet> {
                 priceCtrls:       _priceCtrls,
                 priceShopeeCtrls: _priceShopeeCtrls,
                 priceGrabCtrls:   _priceGrabCtrls,
+                priceXanhSmCtrls: _priceXanhSmCtrls,
                 totalSelected:   _totalSelected,
                 minSelect:       _minSelect,
                 maxSelect:       _maxSelect,
@@ -479,6 +493,7 @@ class _SelectedIngredientSection extends StatelessWidget {
   final Map<int, TextEditingController> priceCtrls;
   final Map<int, TextEditingController> priceShopeeCtrls;
   final Map<int, TextEditingController> priceGrabCtrls;
+  final Map<int, TextEditingController> priceXanhSmCtrls;
   final int   totalSelected, minSelect, maxSelect;
   final bool  isDark, isAddon;
   final Color accentColor;
@@ -493,6 +508,7 @@ class _SelectedIngredientSection extends StatelessWidget {
     required this.priceCtrls,
     required this.priceShopeeCtrls,
     required this.priceGrabCtrls,
+    required this.priceXanhSmCtrls,
     required this.totalSelected,
     required this.minSelect,
     required this.maxSelect,
@@ -637,6 +653,7 @@ class _SelectedIngredientSection extends StatelessWidget {
                   priceCtrl:       priceCtrls[id],
                   priceShopeeCtrl: priceShopeeCtrls[id],
                   priceGrabCtrl:   priceGrabCtrls[id],
+                  priceXanhSmCtrl: priceXanhSmCtrls[id],
                   onMinus: () => onQtyChanged(id, -1),
                   onPlus:  () => onQtyChanged(id,  1),
                 ),
@@ -690,6 +707,7 @@ class _IngredientRow extends StatelessWidget {
   final TextEditingController? priceCtrl;        // giá bán tại quán
   final TextEditingController? priceShopeeCtrl;  // giá bán ShopeeFood
   final TextEditingController? priceGrabCtrl;    // giá bán GrabFood
+  final TextEditingController? priceXanhSmCtrl;  // giá bán Xanh SM Ngon
   final VoidCallback           onMinus, onPlus;
 
   const _IngredientRow({
@@ -705,6 +723,7 @@ class _IngredientRow extends StatelessWidget {
     this.priceCtrl,
     this.priceShopeeCtrl,
     this.priceGrabCtrl,
+    this.priceXanhSmCtrl,
   });
 
   /// 1 ô nhập giá cho 1 kênh bán.
@@ -911,8 +930,12 @@ class _IngredientRow extends StatelessWidget {
               _priceField('Tại quán', priceCtrl, accentColor),
               const SizedBox(width: 8),
               _priceField('ShopeeFood', priceShopeeCtrl, accentColor),
-              const SizedBox(width: 8),
+            ]),
+            const SizedBox(height: 8),
+            Row(children: [
               _priceField('GrabFood', priceGrabCtrl, accentColor),
+              const SizedBox(width: 8),
+              _priceField('Xanh SM', priceXanhSmCtrl, accentColor),
             ]),
           ],
         ],

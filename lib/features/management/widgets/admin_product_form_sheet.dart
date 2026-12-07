@@ -55,6 +55,7 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
   final _descCtrl       = TextEditingController();
   final _priceCtrl      = TextEditingController();
   final _shopeePriceCtrl = TextEditingController();
+  final _xanhSmPriceCtrl  = TextEditingController();
   final _grabPriceCtrl   = TextEditingController();
 
   bool    _saving           = false;
@@ -63,6 +64,7 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
   double  _vat              = 0;
   PosCategoryModel? _selCat;
   bool _sellShopee = false;
+  bool _sellXanhSm = false;
   bool _sellGrab   = false;
 
   final List<VariantGroupDraft> _variantGroups = [];
@@ -92,6 +94,9 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
           .firstOrNull;
       _sellShopee = p.isShopeeFood;
       _sellGrab   = p.isGrabFood;
+      _sellXanhSm = p.isXanhSm;
+      _xanhSmPriceCtrl.text =
+          p.activeMenuFor('XANH_SM')?.price.toStringAsFixed(0) ?? '';
       final shopeeMenu = p.appMenus
           .where((m) => m.platform == 'SHOPEE_FOOD' && m.isActive)
           .firstOrNull;
@@ -116,6 +121,7 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
   void dispose() {
     _nameCtrl.dispose(); _descCtrl.dispose(); _priceCtrl.dispose();
     _shopeePriceCtrl.dispose(); _grabPriceCtrl.dispose();
+    _xanhSmPriceCtrl.dispose();
     super.dispose();
   }
 
@@ -141,10 +147,13 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
         'categoryId':  _selCat!.id,
         'isShopeeFood': _sellShopee,
         'isGrabFood':   _sellGrab,
+        'isXanhSm':     _sellXanhSm,
         if (_sellShopee)
           'shopeePrice': double.tryParse(_shopeePriceCtrl.text) ?? 0,
         if (_sellGrab)
           'grabPrice': double.tryParse(_grabPriceCtrl.text) ?? 0,
+        if (_sellXanhSm)
+          'xanhSmPrice': double.tryParse(_xanhSmPriceCtrl.text) ?? 0,
         if (imageUrl != null) 'imageUrl': imageUrl,
       };
 

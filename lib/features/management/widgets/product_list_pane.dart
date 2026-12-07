@@ -11,11 +11,25 @@ import '../../../shared/widgets/network_image_viewer.dart';
 import '../controller/product_controller.dart';
 import 'product_form_sheet.dart';
 
-class ProductListPane extends ConsumerWidget {
+class ProductListPane extends ConsumerStatefulWidget {
   const ProductListPane({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ProductListPane> createState() => _ProductListPaneState();
+}
+
+class _ProductListPaneState extends ConsumerState<ProductListPane> {
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state    = ref.watch(productListProvider);
     final notifier = ref.read(productListProvider.notifier);
     final isDark   = Theme.of(context).brightness == Brightness.dark;
@@ -23,65 +37,87 @@ class ProductListPane extends ConsumerWidget {
     final secondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final border   = isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
+    final searching = _query.trim().isNotEmpty;
+    final items = searching
+        ? state.items.where((p) => fuzzyMatch(p.name, _query)).toList()
+        : state.items;
+
+    if (searching && state.hasMore && !state.isLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => notifier.loadMore());
+    }
+
     return Column(children: [
-      // ── Header ─────────────────────────────────────────────
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
-        child: Row(children: [
-          Container(
-            padding: const EdgeInsets.all(7),
-            decoration: BoxDecoration(
-              color:        primary.withOpacity(0.12),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(Icons.storefront_outlined, size: 18, color: primary),
-          ),
-          const SizedBox(width: 10),
-          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Sản phẩm',
-                style: TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w800,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary)),
-            Text('${state.items.length} sản phẩm',
-                style: TextStyle(fontSize: 11, color: secondary)),
-          ]),
-          const Spacer(),
-          GestureDetector(
-            onTap: () async {
-              final ok = await ProductFormSheet.show(context);
-              if (ok) notifier.refresh();
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Column(children: [
+          Row(children: [
+            Container(
+              padding: const EdgeInsets.all(7),
               decoration: BoxDecoration(
-                color:        primary,
+                color:        primary.withOpacity(0.12),
                 borderRadius: BorderRadius.circular(10),
-                boxShadow: [
-                  BoxShadow(
-                      color:      primary.withOpacity(0.35),
-                      blurRadius: 6,
-                      offset:     const Offset(0, 2))
-                ],
               ),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                const Icon(Icons.add_rounded, size: 16, color: Colors.white),
-                const SizedBox(width: 5),
-                const Text('Thêm',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white)),
-              ]),
+              child: Icon(Icons.storefront_outlined, size: 18, color: primary),
             ),
+            const SizedBox(width: 10),
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Sản phẩm',
+                  style: TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w800,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary)),
+              Text(
+                  searching
+                      ? '${items.length}/${state.items.length} sản phẩm'
+                      : '${state.items.length} sản phẩm',
+                  style: TextStyle(fontSize: 11, color: secondary)),
+            ]),
+            const Spacer(),
+            GestureDetector(
+              onTap: () async {
+                final ok = await ProductFormSheet.show(context);
+                if (ok) notifier.refresh();
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color:        primary,
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: [
+                    BoxShadow(
+                        color:      primary.withOpacity(0.35),
+                        blurRadius: 6,
+                        offset:     const Offset(0, 2))
+                  ],
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.add_rounded, size: 16, color: Colors.white),
+                  const SizedBox(width: 5),
+                  const Text('Thêm',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white)),
+                ]),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          MgmtSearchField(
+            controller: _searchCtrl,
+            hint: 'Tìm sản phẩm theo tên...',
+            isDark: isDark,
+            primary: primary,
+            secondary: secondary,
+            border: border,
+            onChanged: (v) => setState(() => _query = v),
           ),
         ]),
       ),
 
       Divider(height: 1, color: border),
 
-      // ── Body ───────────────────────────────────────────────
       Expanded(
-        child: _buildBody(context, ref, state, notifier,
+        child: _buildBody(context, ref, state, notifier, items, searching,
             isDark, primary, secondary),
       ),
     ]);
@@ -90,6 +126,7 @@ class ProductListPane extends ConsumerWidget {
   Widget _buildBody(
       BuildContext context, WidgetRef ref,
       ProductListState state, ProductListNotifier notifier,
+      List<MgmtProductModel> items, bool searching,
       bool isDark, Color primary, Color secondary) {
     if (state.isLoading && state.items.isEmpty) {
       return Center(
@@ -116,18 +153,30 @@ class ProductListPane extends ConsumerWidget {
       );
     }
 
+    if (searching && items.isEmpty && !(state.hasMore || state.isLoading)) {
+      return MgmtEmptyState(
+        icon:     Icons.search_off_rounded,
+        title:    'Không tìm thấy sản phẩm',
+        subtitle: 'Thử từ khóa khác với "${_query.trim()}"',
+      );
+    }
+
+    final showTail = searching ? (state.hasMore || state.isLoading) : state.hasMore;
+
     return RefreshIndicator(
       onRefresh: notifier.refresh,
       color:     primary,
       child: ListView.separated(
         padding: EdgeInsets.fromLTRB(
             12, 8, 12, 12 + MediaQuery.of(context).padding.bottom),
-        itemCount: state.items.length + (state.hasMore ? 1 : 0),
+        itemCount: items.length + (showTail ? 1 : 0),
         separatorBuilder: (_, __) => const SizedBox(height: 8),
         itemBuilder: (ctx, i) {
-          if (i == state.items.length) {
-            WidgetsBinding.instance
-                .addPostFrameCallback((_) => notifier.loadMore());
+          if (i == items.length) {
+            if (!searching) {
+              WidgetsBinding.instance
+                  .addPostFrameCallback((_) => notifier.loadMore());
+            }
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -138,7 +187,7 @@ class ProductListPane extends ConsumerWidget {
             );
           }
           return _ProductCard(
-            item:      state.items[i],
+            item:      items[i],
             isDark:    isDark,
             primary:   primary,
             secondary: secondary,

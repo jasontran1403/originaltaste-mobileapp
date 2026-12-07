@@ -413,6 +413,38 @@ class _PosShiftScreenState extends State<PosShiftScreen>
         }
       }
 
+      // Ca đã mở lại → prefill số liệu kết ca lần đóng trước
+      if (_isClosing && widget.currentShift != null) {
+        try {
+          final snap = await PosService.instance.getLastClose(widget.currentShift!.id);
+          if (snap['hasData'] == true) {
+            for (final d in (snap['closeDenominations'] as List? ?? const [])) {
+              final m = (d as Map).cast<String, dynamic>();
+              final denom = (m['denomination'] as num?)?.toInt();
+              final qty   = (m['quantity'] as num?)?.toInt() ?? 0;
+              if (denom != null && qty > 0 && _closeDenomCtrl.containsKey(denom)) {
+                _closeDenomCtrl[denom]!.text = '$qty';
+              }
+            }
+            for (final inv in (snap['closeInventory'] as List? ?? const [])) {
+              final m  = (inv as Map).cast<String, dynamic>();
+              final id = (m['ingredientId'] as num?)?.toInt();
+              if (id == null) continue;
+              final pack = (m['packQuantity'] as num?)?.toInt() ?? 0;
+              final unit = m['unitQuantity'];
+              if (pack > 0) _closePackCtrl[id]?.text = '$pack';
+              if (unit != null && (unit as num) != 0) {
+                _closeUnitCtrl[id]?.text = _fmtUnit(unit);
+              }
+            }
+            final transfer = (snap['transferAmount'] as num?)?.toDouble() ?? 0;
+            if (transfer > 0 && _transferCtrl.text.trim().isEmpty) {
+              _transferCtrl.text = transfer.toStringAsFixed(0);
+            }
+          }
+        } catch (_) {}
+      }
+
       if (mounted) {
         setState(() {
           _ingredients  = ings;

@@ -9,7 +9,7 @@ class PosVariantModal extends StatefulWidget {
   final PosProductModel product;
   final PriceOption selectedPrice;
 
-  /// Kênh bán hiện tại: null = tại quán, 'SHOPEE_FOOD', 'GRAB_FOOD'.
+  /// Kênh bán hiện tại: null = tại quán, 'SHOPEE_FOOD', 'GRAB_FOOD', 'XANH_SM'.
   /// Quyết định addon lấy giá nào — giá app thường cao hơn giá tại quán.
   final String? platform;
   final void Function(List<VariantGroupSelection> selections, String? note) onConfirm;

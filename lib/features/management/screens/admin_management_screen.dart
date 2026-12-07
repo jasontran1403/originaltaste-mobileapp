@@ -178,6 +178,7 @@ class _StoreTabState extends State<_StoreTab> {
   final _printerCtrl = TextEditingController();
   final _shopeeCtrl  = TextEditingController();
   final _grabCtrl    = TextEditingController();
+  final _xanhSmCtrl  = TextEditingController();
   final _referralRateCtrl = TextEditingController();
   List<Map<String, dynamic>> _typeRates = [];
 
@@ -192,6 +193,7 @@ class _StoreTabState extends State<_StoreTab> {
   void dispose() {
     _nameCtrl.dispose(); _addressCtrl.dispose(); _phoneCtrl.dispose();
     _printerCtrl.dispose(); _shopeeCtrl.dispose(); _grabCtrl.dispose();
+    _xanhSmCtrl.dispose();
     super.dispose();
   }
 
@@ -212,6 +214,7 @@ class _StoreTabState extends State<_StoreTab> {
           _printerCtrl.text     = d['printerIp'] as String? ?? '';
           _shopeeCtrl.text      = ((d['shopeeRate'] as num?)?.toDouble() ?? 0.0).toString();
           _grabCtrl.text        = ((d['grabRate']   as num?)?.toDouble() ?? 0.0).toString();
+          _xanhSmCtrl.text      = ((d['xanhSmRate'] as num?)?.toDouble() ?? 0.0).toString();
           _referralRateCtrl.text = ((d['referralRate'] as num?)?.toDouble() ?? 0.05).toString(); // ← đọc ở đây
         });
       }
@@ -247,6 +250,7 @@ class _StoreTabState extends State<_StoreTab> {
           'printerIp':  _printerCtrl.text.trim(),
           'shopeeRate': double.tryParse(_shopeeCtrl.text) ?? 0.0,
           'grabRate':   double.tryParse(_grabCtrl.text)   ?? 0.0,
+          'xanhSmRate': double.tryParse(_xanhSmCtrl.text) ?? 0.0,
           'referralRate': double.tryParse(_referralRateCtrl.text) ?? 0.05
       },
       );
@@ -357,6 +361,18 @@ class _StoreTabState extends State<_StoreTab> {
               isDark: isDark, cs: cs, teal: teal, bg: bg, border: border,
               keyboard: const TextInputType.numberWithOptions(decimal: true),
             )),
+          ]),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: _field(
+              _xanhSmCtrl, 'Phí Xanh SM Ngon',
+              Icons.electric_moped_outlined,
+              hint: '0.25', iconColor: const Color(0xFF00B14F),
+              isDark: isDark, cs: cs, teal: teal, bg: bg, border: border,
+              keyboard: const TextInputType.numberWithOptions(decimal: true),
+            )),
+            const SizedBox(width: 12),
+            const Expanded(child: SizedBox()),
           ]),
 
           _sectionLabel('Tỷ lệ chia người giới thiệu', cs),

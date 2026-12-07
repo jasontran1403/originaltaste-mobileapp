@@ -26,6 +26,7 @@ import 'package:originaltaste/features/pos/widgets/pos_loose_sale_sheet.dart';
 
 import '../../../services/auth_service.dart';
 import '../../../shared/widgets/network_image_viewer.dart';
+import 'package:originaltaste/features/pos/widgets/external_orders_bar.dart';
 
 class PosProductGridScreen extends StatefulWidget {
   const PosProductGridScreen({super.key});
@@ -53,7 +54,8 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
   void _updateShiftWithNewOrder(PosOrderModel order) {
     if (_currentShift == null) return;
     final isOffline = order.orderSource != 'SHOPEE_FOOD'
-        && order.orderSource != 'GRAB_FOOD';
+        && order.orderSource != 'GRAB_FOOD'
+        && order.orderSource != 'XANH_SM';
     final addedRevenue = order.finalAmount;
 
     setState(() {
@@ -239,6 +241,7 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
 
   bool get _canShopee => _cart.every((i) => i.product.isShopeeFood);
   bool get _canGrab   => _cart.every((i) => i.product.isGrabFood);
+  bool get _canXanhSm => _cart.every((i) => i.product.isXanhSm);
   double get _subTotal => _cart.fold(0.0, (s, i) => s + i.subtotal);
 
   List<PosProductModel> get _filteredProducts {
@@ -403,23 +406,19 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
 
   /// Kênh bán hiện tại dạng string cho variant modal.
   /// null = bán tại quán → addon dùng giá tại quán.
-  String? get _appPlatformOrNull {
-    if (_orderSource == PosOrderSource.shopeeFood) return 'SHOPEE_FOOD';
-    if (_orderSource == PosOrderSource.grabFood)   return 'GRAB_FOOD';
-    return null;
+  String? get _appPlatformOrNull => _orderSource.platformOrNull;
+
+  /// Tên hiển thị ngắn của 1 platform string ('SHOPEE_FOOD' → 'Shopee').
+  static String _labelForPlatform(String platform) {
+    for (final s in PosOrderSource.appSources) {
+      if (s.apiValue == platform) return s.label;
+    }
+    return platform;
   }
 
-  bool get _isAppOrder =>
-      _orderSource == PosOrderSource.shopeeFood ||
-          _orderSource == PosOrderSource.grabFood;
+  bool get _isAppOrder => _orderSource.isApp;
 
-  double get _platformRate {
-    if (_orderSource == PosOrderSource.shopeeFood)
-      return PrinterConfig.shopeeRate;
-    if (_orderSource == PosOrderSource.grabFood)
-      return PrinterConfig.grabRate;
-    return 0.0;
-  }
+  double get _platformRate => PrinterConfig.rateFor(_orderSource.platformOrNull);
 
 // Phí sàn = (subTotal - appDiscountAmount) × rate
   double get _platformFee {
@@ -670,6 +669,80 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
     }
   }
 
+  Future<bool?> _askInvoiceRequest() async {
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        title: const Text(
+          'Xuất hóa đơn?',
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+        ),
+        content: const Text(
+          'Khách có yêu cầu xuất hóa đơn không?\n\n'
+              '• Có: bill in ra sẽ có mã QR để khách scan nhập thông tin.\n'
+              '• Không: in bill bình thường.',
+          style: TextStyle(fontSize: 15, height: 1.4),
+        ),
+        actionsAlignment: MainAxisAlignment.spaceBetween,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, null),
+            child: const Text(
+              'Hủy',
+              style: TextStyle(color: Colors.grey),
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OutlinedButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 20, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                child: const Text(
+                  'Không',
+                  style: TextStyle(fontSize: 15),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.blue,
+                  foregroundColor: Colors.white,
+                  // App có ElevatedButtonTheme ép minimumSize = Size(infinity, 50).
+                  // Trong Row ở actions của AlertDialog (đo với bề rộng vô hạn),
+                  // width vô hạn sẽ gây crash "forces an infinite width".
+                  // Ghi đè minimumSize hữu hạn để nút co vừa nội dung.
+                  minimumSize: const Size(0, 44),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 20, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                child: const Text(
+                  'Có',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _createOrder() async {
     if (_cart.isEmpty) return;
     if (_currentShift == null || !_currentShift!.isOpen) {
@@ -681,6 +754,21 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
       _snack('Vui lòng nhập mã đơn hàng App.', isError: true);
       setState(() => _isCreatingOrder = false);
       return;
+    }
+
+    // ❖ HỎI XUẤT HÓA ĐƠN TRƯỚC KHI TẠO
+    //   - Chỉ hỏi cho đơn offline (TAKE_AWAY / DINE_IN). Đơn app (Shopee/Grab)
+    //     không cần hỏi vì đã có hệ thống hóa đơn riêng của sàn.
+    //   - Nếu user hủy (ấn nút Hủy / back) → dừng flow, không tạo đơn.
+    // 2026-11-20: Tài khoản user id 3 (store 6) MẶC ĐỊNH không xuất hóa đơn khi
+    //   tạo đơn — không hỏi modal nữa; việc xuất hóa đơn chuyển sang nút "Sync HĐ"
+    //   ở màn Lịch sử (đẩy bản copy sang store 9).
+    final bool skipInvoiceAsk = AuthService.instance.currentUserId == 3;
+    bool requestInvoice = false;
+    if (!_isAppOrder && !skipInvoiceAsk) {
+      final answer = await _askInvoiceRequest();
+      if (answer == null) return;      // user hủy
+      requestInvoice = answer;
     }
 
     setState(() => _isCreatingOrder = true);
@@ -698,9 +786,10 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
         appFinalAmount:    _isAppOrder && _appFinalOverride > 0
             ? _appFinalOverride
             : null,
-        manualDiscountAmount:  !_isAppOrder && _manualDiscountAmount > 0  // ← THÊM
+        manualDiscountAmount:  !_isAppOrder && _manualDiscountAmount > 0
             ? _manualDiscountAmount : null,
         appOrderCode: _isAppOrder ? _appOrderCode : null,
+        requestInvoice: requestInvoice,   // ❖ THÊM
       );
 
       final customerPhone = _customer?.phone;
@@ -708,7 +797,7 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
 
       // Lấy snapshot cart TRƯỚC khi clear — dùng để ghép addon vào bill
       final cartSnapshot  = List<CartItem>.from(_cart);
-      final vatSnapshot     = Map<int, double>.from(_vatBreakdown); // ← THÊM
+      final vatSnapshot     = Map<int, double>.from(_vatBreakdown);
       final appliedVoucherSnapshot = _appliedVoucher;
       final eVoucherDiscountSnapshot = _eVoucherDiscount;
       final appOrderCodeSnapshot = _appOrderCodeFull;
@@ -720,9 +809,9 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
         _discountItemProductId = null;
         _appDiscountAmount     = 0;
         _appFinalOverride      = 0;
-        _manualDiscountAmount  = 0; // ← THÊM
-        _manualDiscountValue   = 0; // ← THÊM
-        _manualDiscountType    = 'amount'; // ← THÊM
+        _manualDiscountAmount  = 0;
+        _manualDiscountValue   = 0;
+        _manualDiscountType    = 'amount';
         _appliedVoucher = null;
         _appOrderCode = '';
       });
@@ -737,6 +826,7 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
         eVoucherCode:     appliedVoucherSnapshot?.code,
         eVoucherDiscount: eVoucherDiscountSnapshot,
         appOrderCode:     appOrderCodeSnapshot,
+        isInvoiceRequested: requestInvoice,   // ❖ THÊM
       );
       _showSuccessDialog(order);
     } catch (e) {
@@ -748,12 +838,20 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
 
   String get _appOrderCodeFull {
     if (!_isAppOrder || _appOrderCode.isEmpty) return '';
-    final prefix = _orderSource == PosOrderSource.shopeeFood ? 'SF-' : 'GF-';
-    return '$prefix$_appOrderCode';
+    return '${_orderSource.codePrefix}$_appOrderCode';
   }
 
   // ── Auto print ───────────────────────────────────────────────
-  void _autoPrint(PosOrderModel order, {String? customerPhone, String? customerName, List<CartItem> cartSnapshot = const [], Map<int, double> vatSnapshot = const {}, String? eVoucherCode, double eVoucherDiscount = 0.0, String? appOrderCode,}) {
+  void _autoPrint(PosOrderModel order, {
+    String? customerPhone,
+    String? customerName,
+    List<CartItem> cartSnapshot = const [],
+    Map<int, double> vatSnapshot = const {},
+    String? eVoucherCode,
+    double eVoucherDiscount = 0.0,
+    String? appOrderCode,
+    bool isInvoiceRequested = false,   // ❖ THÊM
+  }) {
     if (!PrinterConfig.isConnected) return;
     if (cartSnapshot.isEmpty) return;
     final phone = (customerPhone?.trim().isNotEmpty == true) ? customerPhone : null;
@@ -762,7 +860,8 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
     final currentUserId = AuthService.instance.currentUserId;
 
     final isAppOrder = order.orderSource == 'SHOPEE_FOOD' ||
-        order.orderSource == 'GRAB_FOOD';
+        order.orderSource == 'GRAB_FOOD' ||
+        order.orderSource == 'XANH_SM';
     final appPlatform = order.orderSource;
 
     // ── Build BillItem ───────────────────────────────────────
@@ -770,6 +869,27 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
 
     final billItems = cartSnapshot.map((cartItem) {
       final addons = <BillAddon>[];
+
+      final nameMap = <int, String>{};
+      for (final v in cartItem.product.variants) {
+        for (final ing in v.ingredients) {
+          nameMap[ing.ingredientId] = ing.ingredientName;
+        }
+      }
+
+      final options = <BillOption>[];
+      if (!cartItem.looseSale) {
+        for (final sel in cartItem.variantSelections) {
+          if (sel.isAddonGroup) continue;
+          for (final e in sel.selectedIngredients.entries) {
+            if (e.value <= 0) continue;
+            options.add(BillOption(
+              name:     nameMap[e.key] ?? 'NL #${e.key}',
+              quantity: e.value,
+            ));
+          }
+        }
+      }
 
       for (final sel in cartItem.variantSelections) {
         if (!sel.isAddonGroup || sel.addonItems == null) continue;
@@ -793,10 +913,7 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
       } else if (cartItem.selectedPrice.label == 'Giá tùy chỉnh') {
         unitPriceToPrint = cartItem.selectedPrice.price;
       } else {
-        final appMenu = cartItem.product.appMenus
-            .where((m) => m.platform == appPlatform && m.isActive)
-            .firstOrNull;
-        unitPriceToPrint = (appMenu?.price ?? cartItem.product.basePrice).toDouble();
+        unitPriceToPrint = cartItem.product.priceFor(appPlatform).toDouble();
       }
 
       return BillItem(
@@ -805,6 +922,7 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
         unitPrice:        unitPriceToPrint,
         basePricePerUnit: unitPriceToPrint,
         discountPercent:  0,
+        options:          options,
         addons:           addons,
         weightLabel:      _buildWeightLabel(cartItem),
       );
@@ -820,7 +938,6 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
       for (final cartItem in cartSnapshot) {
         final discPct = cartItem.selectedPrice.discountPercent;
         if (discPct > 0) {
-          // Giá gốc trước giảm % món
           final originalUnitPrice = cartItem.product.priceOptions.first.price;
           final discountedUnitPrice = cartItem.selectedPrice.price;
           final bakedDiscount = (originalUnitPrice - discountedUnitPrice) * cartItem.quantity;
@@ -856,44 +973,8 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
       eVoucherDiscount: eVoucherDiscount,
       appOrderCode: appOrderCode,
       invoiceToken:     order.invoiceToken,
+      isInvoiceRequested: isInvoiceRequested,   // ❖ THÊM
     );
-
-    // ── DEBUG PRINT ──────────────────────────────────────────────
-    debugPrint('========== AUTO PRINT DEBUG ==========');
-    debugPrint('orderCode    : ${bill.orderCode}');
-    debugPrint('orderSource  : ${bill.orderSource}');
-    debugPrint('subTotal     : ${bill.subTotal}');
-    debugPrint('discountAmt  : ${bill.discountAmount}');
-    debugPrint('vatAmount    : ${bill.vatAmount}');
-    debugPrint('vatBreakdown : ${bill.vatBreakdown}');
-    debugPrint('finalAmount  : ${bill.finalAmount}');
-    debugPrint('eVoucher     : ${bill.eVoucherCode} / -${bill.eVoucherDiscount}');
-    debugPrint('---------- ITEMS ----------');
-    for (final it in bill.items) {
-      debugPrint(
-        '  [${it.name}]'
-            '  qty=${it.quantity}'
-            '  unitPrice=${it.unitPrice}'          // giá gốc in bill
-            '  basePricePerUnit=${it.basePricePerUnit}'
-            '  discountPercent=${it.discountPercent}%'
-            '  addonPerUnit=${it.addons.fold(0.0, (s, a) => s + a.unitPrice * a.quantity)}'
-            '  total=${it.total}',                 // unitPrice * qty + addons
-      );
-      for (final a in it.addons) {
-        debugPrint('      addon: ${a.name} x${a.quantity} @ ${a.unitPrice}');
-      }
-    }
-    debugPrint('totalItemDiscount (% món): $totalItemDiscount');debugPrint('---------- DISCOUNT BREAKDOWN ----------');
-    debugPrint('order.discountAmount (server) : ${order.discountAmount}');
-    debugPrint('itemDiscountBaked (% mon bake): $itemDiscountBaked');
-    debugPrint('billDiscountAmount (tong bill): $billDiscountAmount');
-    debugPrint('---------- TOTALS ----------');
-    debugPrint('billSubTotal  : $billSubTotal');
-    debugPrint('billFinal     : $billFinalAmount');
-    debugPrint('order.finalAmount (server)    : ${order.finalAmount}');
-    debugPrint('check (subTotal - discount)   : ${billSubTotal - billDiscountAmount}');
-    debugPrint('Invoice token   : ${bill.invoiceToken}');
-    // ── END DEBUG ────────────────────────────────────────────────
 
     PosPrinterService.instance.print(bill).then((result) {
       if (!result.isSuccess && mounted) {
@@ -1072,19 +1153,11 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
     _savedNote       = null;
 
     PriceOption effectivePrice;
-    if (_orderSource == PosOrderSource.shopeeFood ||
-        _orderSource == PosOrderSource.grabFood) {
-      final platform = _orderSource == PosOrderSource.shopeeFood
-          ? 'SHOPEE_FOOD' : 'GRAB_FOOD';
-      final appMenu  = p.appMenus.firstWhere(
-            (m) => m.platform == platform && m.isActive,
-        orElse: () => AppMenuModel(id: 0, platform: platform,
-            price: p.basePrice, isActive: false),
-      );
-      effectivePrice = appMenu.isActive
+    if (_isAppOrder) {
+      final appMenu = p.activeMenuFor(_appPlatformOrNull);
+      effectivePrice = appMenu != null
           ? PriceOption(discountPercent: 0, price: appMenu.price,
-          label: _orderSource == PosOrderSource.shopeeFood
-              ? 'Giá Shopee' : 'Giá Grab')
+              label: 'Giá ${_orderSource.label}')
           : fixedPrice ?? p.priceOptions.first;
     } else {
       effectivePrice = fixedPrice ?? PriceOption(
@@ -1449,25 +1522,36 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
     }
 
     return Scaffold(
-      body: Padding(
-        padding: EdgeInsets.fromLTRB(
-            4 * scale, 18 * scale, 4 * scale, 10 * scale),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                flex: isTablet ? 12 : 10,
-                child: Column(children: [
-                  _buildTopBar(cs, isTablet, scale),
-                  _buildCategoryRow(cs, scale),
-                  _buildSearchBar(cs, scale),
-                  Expanded(child: _buildProductGrid(isTablet, cs, scale)),
+      body: Stack(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+                4 * scale, 18 * scale, 4 * scale, 10 * scale),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    flex: isTablet ? 12 : 10,
+                    child: Column(children: [
+                      _buildTopBar(cs, isTablet, scale),
+                      _buildCategoryRow(cs, scale),
+                      _buildSearchBar(cs, scale),
+                      Expanded(child: _buildProductGrid(isTablet, cs, scale)),
+                    ]),
+                  ),
+                  if (isTablet) SizedBox(width: 8 * scale),
+                  Expanded(
+                      flex: isTablet ? 5 : 4,
+                      child: _buildCart(cs, scale)),
                 ]),
-              ),
-              if (isTablet) SizedBox(width: 8 * scale),
-              Expanded(
-                  flex: isTablet ? 5 : 4,
-                  child: _buildCart(cs, scale)),
-            ]),
+          ),
+
+          // ── Đơn sàn (App): nút tròn floating góc trái dưới ──
+          const Positioned(
+            left: 20,
+            bottom: 80,
+            child: ExternalOrdersBar(),
+          ),
+        ],
       ),
     );
   }
@@ -1697,29 +1781,13 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
           final p = _filteredProducts[index];
 
           // Giá hiển thị
-          String displayPrice;
-          if (_orderSource == PosOrderSource.shopeeFood ||
-              _orderSource == PosOrderSource.grabFood) {
-            final platform = _orderSource == PosOrderSource.shopeeFood
-                ? 'SHOPEE_FOOD' : 'GRAB_FOOD';
-            final appMenu  = p.appMenus.firstWhere(
-                  (m) => m.platform == platform && m.isActive,
-              orElse: () => AppMenuModel(id: 0, platform: platform,
-                  price: p.basePrice, isActive: false),
-            );
-            displayPrice = _fmt(appMenu.isActive ? appMenu.price : p.basePrice);
-          } else {
-            displayPrice = _fmt(p.basePrice);
-          }
+          final displayPrice = _fmt(p.priceFor(_appPlatformOrNull));
 
           final cartQty = _cart
               .where((c) => c.product.id == p.id)
               .fold(0, (s, c) => s + c.quantity);
 
-          final enabled = _orderSource == PosOrderSource.takeAway ||
-              _orderSource == PosOrderSource.dineIn ||
-              (_orderSource == PosOrderSource.shopeeFood && p.isShopeeFood) ||
-              (_orderSource == PosOrderSource.grabFood  && p.isGrabFood);
+          final enabled = p.sellsOn(_appPlatformOrNull);
 
           // Màu text thích nghi dark/light
           final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -1830,9 +1898,7 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
                         color: Colors.black.withOpacity(0.45),
                         child: Center(
                           child: Text(
-                            _orderSource == PosOrderSource.shopeeFood
-                                ? 'Không bán\nShopee'
-                                : 'Không bán\nGrab',
+                            'Không bán\n${_orderSource.label}',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               color:      Colors.white,
@@ -2041,6 +2107,7 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
                     orderSource:     _orderSource,
                     canShopee:       _canShopee,
                     canGrab:         _canGrab,
+                    canXanhSm:       _canXanhSm,
                     paymentMethod:   _paymentMethod,
                     isCreating:      _isCreatingOrder,
                     cartEmpty:       _cart.isEmpty,
@@ -2066,38 +2133,18 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
                     onRemoveUnsupported: (platform) {
                       setState(() {
                         if (platform == null) return;
-                        _cart.removeWhere((item) {
-                          final menu = item.product.appMenus.firstWhere(
-                                (m) => m.platform == platform && m.isActive,
-                            orElse: () => AppMenuModel(
-                                id: 0, platform: platform,
-                                price: 0, isActive: false),
-                          );
-                          return !menu.isActive;
-                        });
+                        _cart.removeWhere(
+                            (item) => item.product.activeMenuFor(platform) == null);
                       });
                     },
                     onUpdatePrices: (platform) {
                       setState(() {
                         for (int i = 0; i < _cart.length; i++) {
                           final item = _cart[i];
-                          final double newPrice;
-                          final String newLabel;
-                          if (platform == null) {
-                            newPrice = item.product.basePrice;
-                            newLabel = 'Giá gốc';
-                          } else {
-                            final menu = item.product.appMenus.firstWhere(
-                                  (m) => m.platform == platform && m.isActive,
-                              orElse: () => AppMenuModel(
-                                  id: 0, platform: platform,
-                                  price: item.product.basePrice,
-                                  isActive: false),
-                            );
-                            newPrice = menu.price;
-                            newLabel = platform == 'SHOPEE_FOOD'
-                                ? 'Giá Shopee' : 'Giá Grab';
-                          }
+                          final newPrice = item.product.priceFor(platform);
+                          final newLabel = platform == null
+                              ? 'Giá gốc'
+                              : 'Giá ${_labelForPlatform(platform)}';
                           _cart[i] = item.copyWith(selectedPrice: PriceOption(
                               discountPercent: 0,
                               price: newPrice,
@@ -2129,7 +2176,7 @@ class _CartSummary extends StatelessWidget {
   final String? discountLabel;
   final Map<int, double> vatBreakdown;
   final PosOrderSource orderSource;
-  final bool   canShopee, canGrab, isCreating, cartEmpty;
+  final bool   canShopee, canGrab, canXanhSm, isCreating, cartEmpty;
   final String paymentMethod;
   final String Function(double) formatMoney;
   final void Function(PosOrderSource) onSourceChanged;
@@ -2165,6 +2212,7 @@ class _CartSummary extends StatelessWidget {
     required this.orderSource,
     required this.canShopee,
     required this.canGrab,
+    required this.canXanhSm,
     required this.paymentMethod,
     required this.isCreating,
     required this.cartEmpty,
@@ -2195,11 +2243,7 @@ class _CartSummary extends StatelessWidget {
       return;
     }
 
-    final String? platform = switch (newSource) {
-      PosOrderSource.shopeeFood => 'SHOPEE_FOOD',
-      PosOrderSource.grabFood   => 'GRAB_FOOD',
-      _                         => null,
-    };
+    final String? platform = newSource.platformOrNull;
 
     // ── MỚI: đổi giữa takeAway ↔ dineIn → giữ nguyên giỏ, không làm gì thêm
     final bool isOldOffline = orderSource == PosOrderSource.takeAway ||
@@ -2222,14 +2266,9 @@ class _CartSummary extends StatelessWidget {
           willUpdate.add(item.product.name);
         }
       } else {
-        // Đổi sang App (Shopee hoặc Grab)
-        final appMenu = item.product.appMenus.firstWhere(
-              (m) => m.platform == platform && m.isActive,
-          orElse: () => AppMenuModel(
-              id: 0, platform: platform, price: 0, isActive: false),
-        );
-
-        if (!appMenu.isActive) {
+        // Đổi sang App (Shopee / Grab / Xanh SM)
+        final appMenu = item.product.activeMenuFor(platform);
+        if (appMenu == null) {
           willRemove.add(item.product.name);
         } else if (appMenu.price != item.selectedPrice.price) {
           willUpdate.add(item.product.name);
@@ -2307,6 +2346,7 @@ class _CartSummary extends StatelessWidget {
           current:   orderSource,
           canShopee: canShopee,
           canGrab:   canGrab,
+          canXanhSm: canXanhSm,
           onChanged: (newSource) {
             if (!cartEmpty && newSource != orderSource) {
               _confirmClearCart(context, newSource);
@@ -2721,25 +2761,18 @@ class _CartSummary extends StatelessWidget {
     );
   }
 
-  Color get _orderColor => switch (orderSource) {
-    PosOrderSource.shopeeFood => const Color(0xFFEE4D2D),
-    PosOrderSource.grabFood => const Color(0xFF00B14F),
-    _ => Colors.lightBlue,
-  };
+  Color get _orderColor =>
+      orderSource.isApp ? orderSource.brandColor : Colors.lightBlue;
 
   IconData get _orderIcon => switch (orderSource) {
     PosOrderSource.shopeeFood => Icons.shopping_bag_outlined,
-    PosOrderSource.grabFood => Icons.delivery_dining,
-    PosOrderSource.dineIn => Icons.table_restaurant_outlined,
-    _ => Icons.storefront_outlined,
+    PosOrderSource.grabFood   => Icons.delivery_dining,
+    PosOrderSource.xanhSm     => Icons.electric_moped_outlined,
+    PosOrderSource.dineIn     => Icons.table_restaurant_outlined,
+    _                         => Icons.storefront_outlined,
   };
 
-  String get _orderLabel => switch (orderSource) {
-    PosOrderSource.takeAway => 'Tạo đơn',
-    PosOrderSource.dineIn => 'Tạo đơn',
-    PosOrderSource.shopeeFood => 'Tạo đơn',
-    PosOrderSource.grabFood => 'Tạo đơn',
-  };
+  String get _orderLabel => 'Tạo đơn';
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -3519,9 +3552,8 @@ class _AppOrderCodeInputState extends State<_AppOrderCodeInput> {
   @override
   Widget build(BuildContext context) {
     final cs        = Theme.of(context).colorScheme;
-    final isShopee  = widget.orderSource == PosOrderSource.shopeeFood;
-    final color     = isShopee ? const Color(0xFFEE4D2D) : const Color(0xFF00B14F);
-    final prefix    = isShopee ? 'SF-' : 'GF-';
+    final color     = widget.orderSource.brandColor;
+    final prefix    = widget.orderSource.codePrefix;
     final isEmpty   = _ctrl.text.trim().isEmpty;
 
     return Container(

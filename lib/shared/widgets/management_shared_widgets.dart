@@ -643,3 +643,100 @@ class ComingSoonPane extends StatelessWidget {
     );
   }
 }
+// ══════════════════════════════════════════════════════════════════
+// SEARCH (fuzzy, diacritic-insensitive)
+// ══════════════════════════════════════════════════════════════════
+
+const Map<String, String> _kViMap = {
+  'à': 'a', 'á': 'a', 'ạ': 'a', 'ả': 'a', 'ã': 'a',
+  'â': 'a', 'ầ': 'a', 'ấ': 'a', 'ậ': 'a', 'ẩ': 'a', 'ẫ': 'a',
+  'ă': 'a', 'ằ': 'a', 'ắ': 'a', 'ặ': 'a', 'ẳ': 'a', 'ẵ': 'a',
+  'è': 'e', 'é': 'e', 'ẹ': 'e', 'ẻ': 'e', 'ẽ': 'e',
+  'ê': 'e', 'ề': 'e', 'ế': 'e', 'ệ': 'e', 'ể': 'e', 'ễ': 'e',
+  'ì': 'i', 'í': 'i', 'ị': 'i', 'ỉ': 'i', 'ĩ': 'i',
+  'ò': 'o', 'ó': 'o', 'ọ': 'o', 'ỏ': 'o', 'õ': 'o',
+  'ô': 'o', 'ồ': 'o', 'ố': 'o', 'ộ': 'o', 'ổ': 'o', 'ỗ': 'o',
+  'ơ': 'o', 'ờ': 'o', 'ớ': 'o', 'ợ': 'o', 'ở': 'o', 'ỡ': 'o',
+  'ù': 'u', 'ú': 'u', 'ụ': 'u', 'ủ': 'u', 'ũ': 'u',
+  'ư': 'u', 'ừ': 'u', 'ứ': 'u', 'ự': 'u', 'ử': 'u', 'ữ': 'u',
+  'ỳ': 'y', 'ý': 'y', 'ỵ': 'y', 'ỷ': 'y', 'ỹ': 'y',
+  'đ': 'd',
+};
+
+String normalizeVi(String s) {
+  final b = StringBuffer();
+  for (final ch in s.toLowerCase().split('')) {
+    b.write(_kViMap[ch] ?? ch);
+  }
+  return b.toString();
+}
+
+bool fuzzyMatch(String source, String query) {
+  final q = normalizeVi(query.trim());
+  if (q.isEmpty) return true;
+  final s = normalizeVi(source);
+  if (s.contains(q)) return true;
+  int i = 0;
+  for (int j = 0; j < s.length && i < q.length; j++) {
+    if (s[j] == q[i]) i++;
+  }
+  return i == q.length;
+}
+
+class MgmtSearchField extends StatelessWidget {
+  final TextEditingController controller;
+  final String hint;
+  final bool isDark;
+  final Color primary, secondary, border;
+  final ValueChanged<String> onChanged;
+
+  const MgmtSearchField({
+    super.key,
+    required this.controller,
+    required this.hint,
+    required this.isDark,
+    required this.primary,
+    required this.secondary,
+    required this.border,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final onBg = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final fill = isDark ? AppColors.darkCard : const Color(0xFFF2F3F5);
+    return TextField(
+      controller: controller,
+      onChanged: onChanged,
+      style: TextStyle(fontSize: 14, color: onBg),
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: hint,
+        hintStyle: TextStyle(fontSize: 14, color: secondary),
+        prefixIcon: Icon(Icons.search_rounded, size: 19, color: secondary),
+        suffixIcon: controller.text.isEmpty
+            ? null
+            : IconButton(
+          icon: Icon(Icons.close_rounded, size: 18, color: secondary),
+          splashRadius: 18,
+          onPressed: () {
+            controller.clear();
+            onChanged('');
+          },
+        ),
+        filled: true,
+        fillColor: fill,
+        contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: primary, width: 1.4),
+        ),
+      ),
+    );
+  }
+}

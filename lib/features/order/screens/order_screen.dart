@@ -198,7 +198,7 @@ class _CartPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(orderCartProvider);
     final secondary =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
 
     return Container(
       decoration: BoxDecoration(
@@ -258,9 +258,9 @@ class _CartTopBar extends ConsumerWidget {
 
   const _CartTopBar(
       {required this.state,
-      required this.primary,
-      required this.secondary,
-      required this.isDark});
+        required this.primary,
+        required this.secondary,
+        required this.isDark});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -336,10 +336,10 @@ class _CartItemList extends ConsumerWidget {
 
   const _CartItemList(
       {required this.state,
-      required this.primary,
-      required this.secondary,
-      required this.isDark,
-      required this.border});
+        required this.primary,
+        required this.secondary,
+        required this.isDark,
+        required this.border});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -508,7 +508,7 @@ class _QtyControl extends StatelessWidget {
         decoration: InputDecoration(
           isDense: true,
           contentPadding:
-              const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
           border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(7),
               borderSide: BorderSide(color: borderColor)),
@@ -540,17 +540,17 @@ class _Btn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: 26,
-          height: 26,
-          decoration: BoxDecoration(
-            color: color.withOpacity(0.1),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Center(child: Icon(icon, size: 14, color: color)),
-        ),
-      );
+    onTap: onTap,
+    child: Container(
+      width: 26,
+      height: 26,
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Center(child: Icon(icon, size: 14, color: color)),
+    ),
+  );
 }
 
 // ── Cart totals ──────────────────────────────────────────────────
@@ -562,14 +562,14 @@ class _CartTotals extends ConsumerWidget {
 
   const _CartTotals(
       {required this.state,
-      required this.primary,
-      required this.secondary,
-      required this.isDark});
+        required this.primary,
+        required this.secondary,
+        required this.isDark});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final onBg =
-        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final discountRate = state.selectedCustomer?.discountRate ?? 0;
     final hasVat = state.vatAmount > 0;
     final vatBreakdown = state.vatBreakdown;
@@ -586,7 +586,7 @@ class _CartTotals extends ConsumerWidget {
         const SizedBox(height: 3),
         _TotalRow(
           label:
-              discountRate > 0 ? 'Chiết khấu ($discountRate%)' : 'Chiết khấu',
+          discountRate > 0 ? 'Chiết khấu ($discountRate%)' : 'Chiết khấu',
           value: discountRate > 0 ? '- ${fmtMoney(state.animDiscount)}' : '--',
           color: discountRate > 0 ? Colors.red.shade400 : null,
           muted: discountRate == 0,
@@ -604,16 +604,42 @@ class _CartTotals extends ConsumerWidget {
         ),
         if (hasVat && vatBreakdown.length > 1)
           ...vatBreakdown.entries.map((e) => Padding(
-                padding: const EdgeInsets.only(left: 12, top: 2),
-                child: _TotalRow(
-                  label: '↳ VAT ${e.key}%',
-                  value: '+ ${fmtMoney(e.value)}',
-                  color: Colors.orange.withOpacity(0.7),
-                  small: true,
-                  onBg: onBg,
-                  secondary: secondary,
-                ),
-              )),
+            padding: const EdgeInsets.only(left: 12, top: 2),
+            child: _TotalRow(
+              label: '↳ VAT ${e.key}%',
+              value: '+ ${fmtMoney(e.value)}',
+              color: Colors.orange.withOpacity(0.7),
+              small: true,
+              onBg: onBg,
+              secondary: secondary,
+            ),
+          )),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.fromLTRB(10, 2, 6, 2),
+          decoration: BoxDecoration(
+            color: secondary.withOpacity(0.06),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(children: [
+            Icon(Icons.receipt_long_outlined, size: 15, color: secondary),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text('Xuất hóa đơn',
+                  style: TextStyle(
+                      fontSize: 12.5, fontWeight: FontWeight.w600, color: onBg)),
+            ),
+            Transform.scale(
+              scale: 0.8,
+              child: Switch.adaptive(
+                value: state.issueInvoice,
+                activeColor: primary,
+                onChanged: (v) =>
+                    ref.read(orderCartProvider.notifier).setIssueInvoice(v),
+              ),
+            ),
+          ]),
+        ),
         const SizedBox(height: 8),
         // Grand total — highlighted row
         Container(
@@ -687,9 +713,9 @@ class _CartBottomBar extends ConsumerWidget {
 
   const _CartBottomBar(
       {required this.state,
-      required this.primary,
-      required this.secondary,
-      required this.isDark});
+        required this.primary,
+        required this.secondary,
+        required this.isDark});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -761,15 +787,15 @@ class _CartBottomBar extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
             decoration: BoxDecoration(
               color:
-                  state.canCreateOrder ? primary : secondary.withOpacity(0.15),
+              state.canCreateOrder ? primary : secondary.withOpacity(0.15),
               borderRadius: BorderRadius.circular(10),
               boxShadow: state.canCreateOrder
                   ? [
-                      BoxShadow(
-                          color: primary.withOpacity(0.35),
-                          blurRadius: 8,
-                          offset: const Offset(0, 3))
-                    ]
+                BoxShadow(
+                    color: primary.withOpacity(0.35),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3))
+              ]
                   : null,
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -803,7 +829,7 @@ class _CartBottomBar extends ConsumerWidget {
 
   Future<void> _submit(BuildContext ctx, WidgetRef ref) async {
     final (orderId, errorMsg) =
-        await ref.read(orderCartProvider.notifier).submitOrder();
+    await ref.read(orderCartProvider.notifier).submitOrder();
     if (!ctx.mounted) return;
 
     // Phát hiện lỗi giá thay đổi từ backend
@@ -820,8 +846,8 @@ class _CartBottomBar extends ConsumerWidget {
             orderId != null
                 ? Icons.check_circle_outline
                 : (isPriceError
-                    ? Icons.price_change_outlined
-                    : Icons.error_outline),
+                ? Icons.price_change_outlined
+                : Icons.error_outline),
             color: Colors.white,
             size: 18,
           ),
@@ -855,11 +881,11 @@ class _CartBottomBar extends ConsumerWidget {
           const SizedBox(width: 8),
           Expanded(
               child: Text(
-            state.orderMode == OrderMode.wholesale
-                ? 'Thiếu thông tin khách sỉ'
-                : 'Thiếu thông tin khách lẻ',
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-          )),
+                state.orderMode == OrderMode.wholesale
+                    ? 'Thiếu thông tin khách sỉ'
+                    : 'Thiếu thông tin khách lẻ',
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+              )),
         ]),
         content: Text(
           state.orderMode == OrderMode.wholesale
@@ -911,7 +937,7 @@ class _ProductPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(orderCartProvider);
     final secondary =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
 
     return Container(
       decoration: BoxDecoration(
@@ -1049,7 +1075,7 @@ class _FilterBar extends ConsumerWidget {
               hintText: 'Tìm sản phẩm...',
               hintStyle: TextStyle(fontSize: 13, color: secondary),
               prefixIcon:
-                  Icon(Icons.search_rounded, size: 18, color: secondary),
+              Icon(Icons.search_rounded, size: 18, color: secondary),
               contentPadding: const EdgeInsets.symmetric(horizontal: 12),
               isDense: true,
               border: OutlineInputBorder(
@@ -1085,7 +1111,7 @@ class _FilterBar extends ConsumerWidget {
                 icon: Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child:
-                      Icon(Icons.arrow_drop_down, color: secondary, size: 20),
+                  Icon(Icons.arrow_drop_down, color: secondary, size: 20),
                 ),
                 menuMaxHeight: 240,
                 borderRadius: BorderRadius.circular(8),
@@ -1104,9 +1130,9 @@ class _FilterBar extends ConsumerWidget {
                             fontWeight: FontWeight.w600, color: primary)),
                   ),
                   ...state.categories.map((c) => DropdownMenuItem<String?>(
-                        value: c.name,
-                        child: Text(c.name, overflow: TextOverflow.ellipsis),
-                      )),
+                    value: c.name,
+                    child: Text(c.name, overflow: TextOverflow.ellipsis),
+                  )),
                 ],
                 onChanged: (v) {
                   ctrl.onSelectCategory(v == null
@@ -1150,7 +1176,7 @@ class _SortChip extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primary = isDark ? AppColors.primary : AppColors.primaryDark;
     final secondary =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
 
     return GestureDetector(
       onTap: onTap,
@@ -1160,7 +1186,7 @@ class _SortChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           color:
-              active ? primary.withOpacity(0.12) : secondary.withOpacity(0.06),
+          active ? primary.withOpacity(0.12) : secondary.withOpacity(0.06),
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
               color: active
@@ -1188,9 +1214,9 @@ class _ProductGrid extends ConsumerWidget {
 
   const _ProductGrid(
       {required this.state,
-      required this.primary,
-      required this.secondary,
-      required this.isDark});
+        required this.primary,
+        required this.secondary,
+        required this.isDark});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1208,10 +1234,10 @@ class _ProductGrid extends ConsumerWidget {
     final cols = w < 500
         ? 2
         : w < 800
-            ? 3
-            : w < 1100
-                ? 3
-                : 4;
+        ? 3
+        : w < 1100
+        ? 3
+        : 4;
 
     return GridView.builder(
       padding: const EdgeInsets.all(12),
@@ -1288,7 +1314,7 @@ class _ProductCard extends ConsumerWidget {
             child: Stack(children: [
               ClipRRect(
                 borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(11)),
+                const BorderRadius.vertical(top: Radius.circular(11)),
                 child: _ProductThumb(
                     imageUrl: product.imageUrl,
                     width: double.infinity,
@@ -1301,7 +1327,7 @@ class _ProductCard extends ConsumerWidget {
                   right: 6,
                   child: Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                     decoration: BoxDecoration(
                       color: primary,
                       borderRadius: BorderRadius.circular(20),
@@ -1470,21 +1496,21 @@ class _IconBtn extends StatelessWidget {
   final VoidCallback onTap;
   const _IconBtn(
       {required this.icon,
-      required this.color,
-      required this.tooltip,
-      required this.onTap});
+        required this.color,
+        required this.tooltip,
+        required this.onTap});
 
   @override
   Widget build(BuildContext context) => Tooltip(
-        message: tooltip,
-        child: GestureDetector(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(6),
-            child: Icon(icon, size: 18, color: color),
-          ),
-        ),
-      );
+    message: tooltip,
+    child: GestureDetector(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(6),
+        child: Icon(icon, size: 18, color: color),
+      ),
+    ),
+  );
 }
 
 class _PriceBadge extends StatelessWidget {
@@ -1497,21 +1523,21 @@ class _PriceBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final (color, label, icon) = switch (item.priceMode) {
       ItemPriceMode.discountPercent => (
-          Colors.green,
-          '-${item.discountPercent ?? 0}%',
-          Icons.percent_rounded,
-        ),
+      Colors.green,
+      '-${item.discountPercent ?? 0}%',
+      Icons.percent_rounded,
+      ),
       ItemPriceMode.base => (
-          secondary,
-          'Giá gốc',
-          Icons.sell_outlined,
-        ),
+      secondary,
+      'Giá gốc',
+      Icons.sell_outlined,
+      ),
       ItemPriceMode.tier => () {
-          final tier = item.activeTier;
-          return tier != null
-              ? (primary, tier.tierName, Icons.layers_outlined)
-              : (secondary, 'Giá gốc', Icons.sell_outlined);
-        }(),
+        final tier = item.activeTier;
+        return tier != null
+            ? (primary, tier.tierName, Icons.layers_outlined)
+            : (secondary, 'Giá gốc', Icons.sell_outlined);
+      }(),
     };
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 90),

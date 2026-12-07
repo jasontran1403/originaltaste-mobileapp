@@ -6,6 +6,7 @@
 //    ingredientAddonPriceMap        → giá tại quán
 //    ingredientAddonPriceShopeeMap  → giá ShopeeFood
 //    ingredientAddonPriceGrabMap    → giá GrabFood
+//    ingredientAddonPriceXanhSmMap  → giá Xanh SM Ngon
 //    Không có key = chưa set, server sẽ fallback về giá tại quán rồi giá NL.
 
 import 'package:originaltaste/data/models/pos/pos_product_model.dart';
@@ -36,6 +37,9 @@ class VariantGroupDraft {
   /// Giá addon bán trên GrabFood.
   final Map<int, double>? ingredientAddonPriceGrabMap;
 
+  /// Giá addon bán trên Xanh SM Ngon.
+  final Map<int, double>? ingredientAddonPriceXanhSmMap;
+
   final int? existingId;
 
   const VariantGroupDraft({
@@ -49,6 +53,7 @@ class VariantGroupDraft {
     this.ingredientAddonPriceMap,
     this.ingredientAddonPriceShopeeMap,
     this.ingredientAddonPriceGrabMap,
+    this.ingredientAddonPriceXanhSmMap,
     this.existingId,
   });
 
@@ -104,6 +109,11 @@ class VariantGroupDraft {
           if (vi.addonPriceGrab != null)
             vi.ingredientId: vi.addonPriceGrab!,
       },
+      ingredientAddonPriceXanhSmMap: {
+        for (final vi in v.ingredients)
+          if (vi.addonPriceXanhSm != null)
+            vi.ingredientId: vi.addonPriceXanhSm!,
+      },
       existingId: v.id,
     );
   }
@@ -129,6 +139,9 @@ class AddonGroupDraft {
   /// Giá addon trên GrabFood.
   final Map<int, double>? ingredientAddonPriceGrabMap;
 
+  /// Giá addon trên Xanh SM Ngon.
+  final Map<int, double>? ingredientAddonPriceXanhSmMap;
+
   final int?      existingId;
 
   const AddonGroupDraft({
@@ -138,6 +151,7 @@ class AddonGroupDraft {
     this.ingredientAddonPriceMap,
     this.ingredientAddonPriceShopeeMap,
     this.ingredientAddonPriceGrabMap,
+    this.ingredientAddonPriceXanhSmMap,
     this.existingId,
   });
 
@@ -159,6 +173,7 @@ class AddonGroupDraft {
           'addonPrice':         ingredientAddonPriceMap?[id],
           'addonPriceShopee':   ingredientAddonPriceShopeeMap?[id],
           'addonPriceGrab':     ingredientAddonPriceGrabMap?[id],
+          'addonPriceXanhSm':   ingredientAddonPriceXanhSmMap?[id],
         };
       }).toList(),
     };
@@ -171,6 +186,7 @@ class AddonGroupDraft {
     ingredientAddonPriceMap: v.ingredientAddonPriceMap,
     ingredientAddonPriceShopeeMap: v.ingredientAddonPriceShopeeMap,
     ingredientAddonPriceGrabMap: v.ingredientAddonPriceGrabMap,
+    ingredientAddonPriceXanhSmMap: v.ingredientAddonPriceXanhSmMap,
     existingId:   v.existingId,
   );
 
@@ -185,6 +201,7 @@ class AddonGroupDraft {
     ingredientAddonPriceMap: ingredientAddonPriceMap,
     ingredientAddonPriceShopeeMap: ingredientAddonPriceShopeeMap,
     ingredientAddonPriceGrabMap: ingredientAddonPriceGrabMap,
+    ingredientAddonPriceXanhSmMap: ingredientAddonPriceXanhSmMap,
     existingId:   existingId,
   );
 
@@ -209,6 +226,11 @@ class AddonGroupDraft {
       for (final vi in v.ingredients)
         if (vi.addonPriceGrab != null)
           vi.ingredientId: vi.addonPriceGrab!,
+    },
+    ingredientAddonPriceXanhSmMap: {
+      for (final vi in v.ingredients)
+        if (vi.addonPriceXanhSm != null)
+          vi.ingredientId: vi.addonPriceXanhSm!,
     },
     existingId:   v.id,
   );

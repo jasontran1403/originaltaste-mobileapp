@@ -88,12 +88,14 @@ class _PosCustomerOrdersScreenState
   String _srcLabel(String s) => switch (s) {
     'SHOPEE_FOOD' => 'ShopeeFood',
     'GRAB_FOOD'   => 'GrabFood',
+    'XANH_SM'     => 'Xanh SM',
     _             => 'Offline',
   };
 
   Color _srcColor(String s) => switch (s) {
     'SHOPEE_FOOD' => const Color(0xFFEE4D2D),
     'GRAB_FOOD'   => const Color(0xFF00B14F),
+    'XANH_SM'     => const Color(0xFF00B14F),
     _             => const Color(0xFF2563EB),
   };
 
@@ -295,12 +297,14 @@ class _OrderDetailSheetState extends State<_OrderDetailSheet> {
   String _srcLabel(String s) => switch (s) {
     'SHOPEE_FOOD' => 'ShopeeFood',
     'GRAB_FOOD'   => 'GrabFood',
+    'XANH_SM'     => 'Xanh SM',
     _             => 'Offline',
   };
 
   Color _srcColor(String s) => switch (s) {
     'SHOPEE_FOOD' => const Color(0xFFEE4D2D),
     'GRAB_FOOD'   => const Color(0xFF00B14F),
+    'XANH_SM'     => const Color(0xFF00B14F),
     _             => const Color(0xFF2563EB),
   };
 

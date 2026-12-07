@@ -12,11 +12,25 @@ import '../screens/inventory_screen.dart';
 import 'ingredient_form_sheet.dart';
 import '../screens/ingredient_lot_screen.dart';
 
-class IngredientListPane extends ConsumerWidget {
+class IngredientListPane extends ConsumerStatefulWidget {
   const IngredientListPane({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<IngredientListPane> createState() => _IngredientListPaneState();
+}
+
+class _IngredientListPaneState extends ConsumerState<IngredientListPane> {
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state     = ref.watch(ingredientListProvider);
     final notifier  = ref.read(ingredientListProvider.notifier);
     final isDark    = Theme.of(context).brightness == Brightness.dark;
@@ -24,87 +38,110 @@ class IngredientListPane extends ConsumerWidget {
     final secondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final border    = isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
+    final searching = _query.trim().isNotEmpty;
+    final items = searching
+        ? state.items.where((e) => fuzzyMatch(e.name, _query)).toList()
+        : state.items;
+    if (searching && state.hasMore && !state.isLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => notifier.loadMore());
+    }
+
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
-        child: Row(children: [
-          Container(
-            padding: const EdgeInsets.all(7),
-            decoration: BoxDecoration(
-              color:        primary.withOpacity(0.12),
-              borderRadius: BorderRadius.circular(10),
+        child: Column(children: [
+          Row(children: [
+            Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color:        primary.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(Icons.science_outlined, size: 18, color: primary),
             ),
-            child: Icon(Icons.science_outlined, size: 18, color: primary),
-          ),
-          const SizedBox(width: 10),
-          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Nguyên liệu',
-                style: TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w800,
-                    color: isDark
-                        ? AppColors.darkTextPrimary
-                        : AppColors.lightTextPrimary)),
-            Text('${state.items.length} mục',
-                style: TextStyle(fontSize: 11, color: secondary)),
-          ]),
-          const Spacer(),
-          Tooltip(
-            message: 'Nhập kho thủ công',
-            child: GestureDetector(
-              // onTap: () async {
-              //   final ok = await Navigator.push<bool>(
-              //     context,
-              //     MaterialPageRoute(builder: (_) => const ManualImportScreen()),
-              //   );
-              //   if (ok == true) notifier.refresh();
-              // },
+            const SizedBox(width: 10),
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Nguyên liệu',
+                  style: TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w800,
+                      color: isDark
+                          ? AppColors.darkTextPrimary
+                          : AppColors.lightTextPrimary)),
+              Text(
+                  searching
+                      ? '${items.length}/${state.items.length} mục'
+                      : '${state.items.length} mục',
+                  style: TextStyle(fontSize: 11, color: secondary)),
+            ]),
+            const Spacer(),
+            Tooltip(
+              message: 'Nhập kho thủ công',
+              child: GestureDetector(
+                // onTap: () async {
+                //   final ok = await Navigator.push<bool>(
+                //     context,
+                //     MaterialPageRoute(builder: (_) => const ManualImportScreen()),
+                //   );
+                //   if (ok == true) notifier.refresh();
+                // },
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const InventoryScreen()),     // ← mới
+                  );
+                  notifier.refresh(); // luôn refresh khi quay lại, không cần check ok
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                  decoration: BoxDecoration(
+                    color:        const Color(0xFF5C6BC0).withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFF5C6BC0).withOpacity(0.3)),
+                  ),
+                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.edit_note_rounded, size: 15, color: Color(0xFF5C6BC0)),
+                    SizedBox(width: 5),
+                    Text('Nhập',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+                            color: Color(0xFF5C6BC0))),
+                  ]),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            GestureDetector(
               onTap: () async {
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const InventoryScreen()),     // ← mới
-                );
-                notifier.refresh(); // luôn refresh khi quay lại, không cần check ok
+                final ok = await IngredientFormSheet.show(context);
+                if (ok) notifier.refresh();
               },
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 decoration: BoxDecoration(
-                  color:        const Color(0xFF5C6BC0).withOpacity(0.1),
+                  color:        primary,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFF5C6BC0).withOpacity(0.3)),
+                  boxShadow: [BoxShadow(
+                      color: primary.withOpacity(0.35),
+                      blurRadius: 6, offset: const Offset(0, 2))],
                 ),
                 child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.edit_note_rounded, size: 15, color: Color(0xFF5C6BC0)),
+                  Icon(Icons.add_rounded, size: 16, color: Colors.white),
                   SizedBox(width: 5),
-                  Text('Nhập',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
-                          color: Color(0xFF5C6BC0))),
+                  Text('Thêm',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                          color: Colors.white)),
                 ]),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: () async {
-              final ok = await IngredientFormSheet.show(context);
-              if (ok) notifier.refresh();
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color:        primary,
-                borderRadius: BorderRadius.circular(10),
-                boxShadow: [BoxShadow(
-                    color: primary.withOpacity(0.35),
-                    blurRadius: 6, offset: const Offset(0, 2))],
-              ),
-              child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                 Icon(Icons.add_rounded, size: 16, color: Colors.white),
-                 SizedBox(width: 5),
-                 Text('Thêm',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
-                        color: Colors.white)),
-              ]),
-            ),
+          ]),
+          const SizedBox(height: 10),
+          MgmtSearchField(
+            controller: _searchCtrl,
+            hint: 'Tìm nguyên liệu theo tên...',
+            isDark: isDark,
+            primary: primary,
+            secondary: secondary,
+            border: border,
+            onChanged: (v) => setState(() => _query = v),
           ),
         ]),
       ),
@@ -115,6 +152,8 @@ class IngredientListPane extends ConsumerWidget {
         child: _IngredientBody(
           state:     state,
           notifier:  notifier,
+          items:     items,
+          searching: searching,
           isDark:    isDark,
           primary:   primary,
           secondary: secondary,
@@ -132,12 +171,16 @@ class IngredientListPane extends ConsumerWidget {
 class _IngredientBody extends StatefulWidget {
   final IngredientListState    state;
   final IngredientListNotifier notifier;
+  final List<IngredientModel>  items;
+  final bool  searching;
   final bool  isDark;
   final Color primary, secondary, border;
 
   const _IngredientBody({
     required this.state,
     required this.notifier,
+    required this.items,
+    required this.searching,
     required this.isDark,
     required this.primary,
     required this.secondary,
@@ -175,6 +218,7 @@ class _IngredientBodyState extends State<_IngredientBody> {
   }
 
   void _onScroll() {
+    if (widget.searching) return;
     if (_requesting) return;
     if (!widget.state.hasMore) return;
     if (widget.state.isLoading) return;
@@ -217,16 +261,31 @@ class _IngredientBodyState extends State<_IngredientBody> {
       );
     }
 
+    final items = widget.items;
+
+    if (widget.searching &&
+        items.isEmpty &&
+        !(state.hasMore || state.isLoading)) {
+      return MgmtEmptyState(
+        icon:     Icons.search_off_rounded,
+        title:    'Không tìm thấy nguyên liệu',
+        subtitle: 'Thử lại với từ khóa khác',
+      );
+    }
+
+    final showTail =
+    widget.searching ? (state.hasMore || state.isLoading) : state.hasMore;
+
     return RefreshIndicator(
       onRefresh: widget.notifier.refresh,
       color:     primary,
       child: ListView.separated(
         controller:       _scroll,
         padding:          const EdgeInsets.fromLTRB(12, 8, 12, 24),
-        itemCount:        state.items.length + (state.hasMore ? 1 : 0),
+        itemCount:        items.length + (showTail ? 1 : 0),
         separatorBuilder: (_, __) => const SizedBox(height: 8),
         itemBuilder: (ctx, i) {
-          if (i == state.items.length) {
+          if (i == items.length) {
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -237,7 +296,7 @@ class _IngredientBodyState extends State<_IngredientBody> {
             );
           }
           return _IngredientCard(
-            item:      state.items[i],
+            item:      items[i],
             isDark:    widget.isDark,
             primary:   primary,
             secondary: secondary,

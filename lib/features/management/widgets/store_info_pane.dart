@@ -20,6 +20,7 @@ class _StoreInfoPaneState extends ConsumerState<StoreInfoPane> {
   final _printerCtrl  = TextEditingController();
   final _shopeeCtrl   = TextEditingController();
   final _grabCtrl     = TextEditingController();
+  final _xanhSmCtrl   = TextEditingController();
 
   bool _isLoading = false;
   bool _isSaving  = false;
@@ -39,6 +40,7 @@ class _StoreInfoPaneState extends ConsumerState<StoreInfoPane> {
     _printerCtrl.dispose();
     _shopeeCtrl.dispose();
     _grabCtrl.dispose();
+    _xanhSmCtrl.dispose();
     super.dispose();
   }
 
@@ -61,6 +63,8 @@ class _StoreInfoPaneState extends ConsumerState<StoreInfoPane> {
               ((d['shopeeRate'] as num?)?.toDouble() ?? 0.0).toString();
           _grabCtrl.text    =
               ((d['grabRate']   as num?)?.toDouble() ?? 0.0).toString();
+          _xanhSmCtrl.text  =
+              ((d['xanhSmRate'] as num?)?.toDouble() ?? 0.0).toString();
         });
       }
     } catch (e) {
@@ -83,6 +87,7 @@ class _StoreInfoPaneState extends ConsumerState<StoreInfoPane> {
           'printerIp':  _printerCtrl.text.trim(),
           'shopeeRate': double.tryParse(_shopeeCtrl.text) ?? 0.0,
           'grabRate':   double.tryParse(_grabCtrl.text)   ?? 0.0,
+          'xanhSmRate': double.tryParse(_xanhSmCtrl.text) ?? 0.0,
         },
       );
       if (mounted) _snack('Đã lưu thông tin store!');
@@ -211,6 +216,20 @@ class _StoreInfoPaneState extends ConsumerState<StoreInfoPane> {
                 isDark: isDark, cs: cs, teal: teal,
                 iconColor: const Color(0xFF00B14F),
               )),
+            ]),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(child: _buildField(
+                controller: _xanhSmCtrl,
+                label: 'Phí Xanh SM Ngon',
+                hint: '0.25',
+                icon: Icons.electric_moped_outlined,
+                keyboard: const TextInputType.numberWithOptions(decimal: true),
+                isDark: isDark, cs: cs, teal: teal,
+                iconColor: const Color(0xFF00B14F),
+              )),
+              const SizedBox(width: 12),
+              const Expanded(child: SizedBox()),
             ]),
             const SizedBox(height: 32),
 

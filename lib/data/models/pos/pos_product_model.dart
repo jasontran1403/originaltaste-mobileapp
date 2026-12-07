@@ -2,7 +2,7 @@
 
 class AppMenuModel {
   final int     id;
-  final String  platform;  // 'SHOPEE_FOOD' | 'GRAB_FOOD'
+  final String  platform;  // 'SHOPEE_FOOD' | 'GRAB_FOOD' | 'XANH_SM'
   final double  price;
   final bool    isActive;
 
@@ -94,6 +94,9 @@ class PosVariantIngredientModel {
   /// Giá bán trên GrabFood. null = chưa set → dùng giá tại quán.
   final double? addonPriceGrab;
 
+  /// Giá bán trên Xanh SM Ngon. null = chưa set → dùng giá tại quán.
+  final double? addonPriceXanhSm;
+
   /// Giá addon mặc định khai báo ở nguyên liệu (để hiển thị gợi ý khi sửa giá).
   final double  defaultAddonPrice;
   final double  unitPerPack;       // 1 bịch = ? miếng/kg (cho phép số lẻ)
@@ -116,6 +119,7 @@ class PosVariantIngredientModel {
     this.addonPriceOverride,
     this.addonPriceShopee,
     this.addonPriceGrab,
+    this.addonPriceXanhSm,
     this.defaultAddonPrice = 0,
     this.unitPerPack = 1.0,
     this.looseSaleEnabled = false,
@@ -139,6 +143,7 @@ class PosVariantIngredientModel {
         addonPriceOverride: (j['addonPriceOverride'] as num?)?.toDouble(),
         addonPriceShopee:   (j['addonPriceShopee'] as num?)?.toDouble(),
         addonPriceGrab:     (j['addonPriceGrab'] as num?)?.toDouble(),
+        addonPriceXanhSm:   (j['addonPriceXanhSm'] as num?)?.toDouble(),
         defaultAddonPrice:  (j['defaultAddonPrice'] as num?)?.toDouble()
             ?? (j['addonPrice'] as num?)?.toDouble() ?? 0.0,
         unitPerPack:        (j['unitPerPack'] as num?)?.toDouble() ?? 1.0,
@@ -149,7 +154,7 @@ class PosVariantIngredientModel {
       );
 
   /// Giá addon áp dụng theo KÊNH BÁN.
-  /// [platform]: null = bán tại quán, 'SHOPEE_FOOD', 'GRAB_FOOD'.
+  /// [platform]: null = bán tại quán, 'SHOPEE_FOOD', 'GRAB_FOOD', 'XANH_SM'.
   /// Chưa set giá app → rơi về giá tại quán (giữ hành vi cũ).
   double priceFor(String? platform) {
     if (platform == 'SHOPEE_FOOD' && addonPriceShopee != null) {
@@ -157,6 +162,9 @@ class PosVariantIngredientModel {
     }
     if (platform == 'GRAB_FOOD' && addonPriceGrab != null) {
       return addonPriceGrab!;
+    }
+    if (platform == 'XANH_SM' && addonPriceXanhSm != null) {
+      return addonPriceXanhSm!;
     }
     return addonPrice;
   }
@@ -220,6 +228,7 @@ class PosProductModel {
   final int     vatPercent;
   final bool    isShopeeFood;
   final bool    isGrabFood;
+  final bool    isXanhSm;
   final List<AppMenuModel> appMenus;
 
   const PosProductModel({
@@ -239,6 +248,7 @@ class PosProductModel {
     this.vatPercent  = 0,
     this.isShopeeFood = false,
     this.isGrabFood   = false,
+    this.isXanhSm     = false,
     this.appMenus = const [],
   });
 
@@ -263,10 +273,34 @@ class PosProductModel {
     vatPercent:   j['vatPercent'] as int? ?? 0,
     isShopeeFood: j['isShopeeFood'] as bool? ?? false,
     isGrabFood:   j['isGrabFood'] as bool? ?? false,
+    isXanhSm:     j['isXanhSm'] as bool? ?? false,
     appMenus: (j['appMenus'] as List<dynamic>? ?? [])
         .map((e) => AppMenuModel.fromJson(e as Map<String, dynamic>))
         .toList(),
   );
+
+  /// Món có được bật bán trên [platform] không.
+  /// [platform] = null (bán tại quán) → luôn true.
+  bool sellsOn(String? platform) => switch (platform) {
+        null          => true,
+        'SHOPEE_FOOD' => isShopeeFood,
+        'GRAB_FOOD'   => isGrabFood,
+        'XANH_SM'     => isXanhSm,
+        _             => true,
+      };
+
+  /// Dòng app menu đang hoạt động của [platform], null nếu món không bán ở đó.
+  AppMenuModel? activeMenuFor(String? platform) {
+    if (platform == null) return null;
+    for (final m in appMenus) {
+      if (m.platform == platform && m.isActive) return m;
+    }
+    return null;
+  }
+
+  /// Giá bán áp dụng cho [platform]; chưa khai giá app → rơi về giá gốc.
+  double priceFor(String? platform) =>
+      activeMenuFor(platform)?.price ?? basePrice;
 
   /// Ý 2: nguyên liệu (không phải addon) có bật bán xé lẻ — nếu có.
   PosVariantIngredientModel? get looseIngredient {

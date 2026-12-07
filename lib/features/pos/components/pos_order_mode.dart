@@ -5,7 +5,8 @@ enum PosOrderSource {
   takeAway('TAKE_AWAY', 'Take Away', Icons.shopping_bag_outlined),
   dineIn('DINE_IN', 'Dine In', Icons.table_restaurant_outlined),
   shopeeFood('SHOPEE_FOOD', 'Shopee', Icons.storefront_outlined),
-  grabFood('GRAB_FOOD', 'Grab', Icons.delivery_dining);
+  grabFood('GRAB_FOOD', 'Grab', Icons.delivery_dining),
+  xanhSm('XANH_SM', 'Xanh SM', Icons.electric_moped_outlined);
 
   final String apiValue;
   final String label;
@@ -13,7 +14,36 @@ enum PosOrderSource {
   const PosOrderSource(this.apiValue, this.label, this.icon);
 
   bool get isOffline => this == takeAway || this == dineIn;
-  bool get isApp => this == shopeeFood || this == grabFood;
+  bool get isApp => !isOffline;
+
+  /// Platform string gửi lên BE cho giá món / giá addon theo kênh.
+  /// null = bán tại quán.
+  String? get platformOrNull => isApp ? apiValue : null;
+
+  /// Màu nhận diện của sàn.
+  Color get brandColor => switch (this) {
+        PosOrderSource.takeAway   => Colors.lightBlue,
+        PosOrderSource.dineIn     => Colors.teal,
+        PosOrderSource.shopeeFood => const Color(0xFFEE4D2D),
+        PosOrderSource.grabFood   => const Color(0xFF00B14F),
+        PosOrderSource.xanhSm     => const Color(0xFF00B14F),
+      };
+
+  /// Tiền tố mã đơn sàn — PHẢI khớp OrderSource.appOrderCodePrefix() bên BE.
+  String get codePrefix => switch (this) {
+        PosOrderSource.shopeeFood => 'SF-',
+        PosOrderSource.grabFood   => 'GF-',
+        PosOrderSource.xanhSm     => 'XS-',
+        _                         => '',
+      };
+
+  /// Các sàn hiển thị ở hàng sub-tab khi chọn tab "App".
+  /// Thêm sàn mới chỉ cần khai thêm 1 giá trị enum ở trên.
+  static List<PosOrderSource> get appSources =>
+      values.where((s) => s.isApp).toList();
+
+  /// Sàn mặc định khi bấm tab "App".
+  static PosOrderSource get defaultAppSource => appSources.first;
 }
 
 /// Toggle Offline ↔ App + sub-mode bên dưới
@@ -21,6 +51,7 @@ class PosOrderModeSelector extends StatelessWidget {
   final PosOrderSource current;
   final bool canShopee;
   final bool canGrab;
+  final bool canXanhSm;
   final void Function(PosOrderSource) onChanged;
 
   const PosOrderModeSelector({
@@ -28,8 +59,16 @@ class PosOrderModeSelector extends StatelessWidget {
     required this.current,
     required this.canShopee,
     required this.canGrab,
+    this.canXanhSm = false,
     required this.onChanged,
   });
+
+  bool _enabledFor(PosOrderSource s) => switch (s) {
+        PosOrderSource.shopeeFood => canShopee,
+        PosOrderSource.grabFood   => canGrab,
+        PosOrderSource.xanhSm     => canXanhSm,
+        _                         => true,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -64,7 +103,9 @@ class PosOrderModeSelector extends StatelessWidget {
                 selected: !isOfflineMode,
                 color: const Color(0xFFEE4D2D),
                 onTap: () {
-                  if (isOfflineMode) onChanged(PosOrderSource.shopeeFood);
+                  if (isOfflineMode) {
+                    onChanged(PosOrderSource.defaultAppSource);
+                  }
                 },
               ),
             ],
@@ -92,23 +133,17 @@ class PosOrderModeSelector extends StatelessWidget {
                   ),
                 ]
               : [
-                  _SubTab(
-                    source: PosOrderSource.shopeeFood,
-                    current: current,
-                    enabled: canShopee,
-                    onTap: canShopee
-                        ? () => onChanged(PosOrderSource.shopeeFood)
-                        : null,
-                  ),
-                  const SizedBox(width: 6),
-                  _SubTab(
-                    source: PosOrderSource.grabFood,
-                    current: current,
-                    enabled: canGrab,
-                    onTap: canGrab
-                        ? () => onChanged(PosOrderSource.grabFood)
-                        : null,
-                  ),
+                  for (int i = 0; i < PosOrderSource.appSources.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 6),
+                    _SubTab(
+                      source: PosOrderSource.appSources[i],
+                      current: current,
+                      enabled: _enabledFor(PosOrderSource.appSources[i]),
+                      onTap: _enabledFor(PosOrderSource.appSources[i])
+                          ? () => onChanged(PosOrderSource.appSources[i])
+                          : null,
+                    ),
+                  ],
                 ],
         ),
       ],
@@ -180,14 +215,7 @@ class _SubTab extends StatelessWidget {
     this.onTap,
   });
 
-  Color get _activeColor {
-    switch (source) {
-      case PosOrderSource.takeAway:  return Colors.lightBlue;
-      case PosOrderSource.dineIn:    return Colors.teal;
-      case PosOrderSource.shopeeFood: return const Color(0xFFEE4D2D);
-      case PosOrderSource.grabFood:   return const Color(0xFF00B14F);
-    }
-  }
+  Color get _activeColor => source.brandColor;
 
   @override
   Widget build(BuildContext context) {
@@ -215,8 +243,10 @@ class _SubTab extends StatelessWidget {
               Icon(source.icon, size: 16, color: color),
               const SizedBox(height: 2),
               Text(source.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 10,
+                    fontSize: 9.5,
                     fontWeight: isSel ? FontWeight.bold : FontWeight.normal,
                     color: color,
                   )),

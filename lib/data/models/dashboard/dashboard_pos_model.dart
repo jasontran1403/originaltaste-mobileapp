@@ -23,6 +23,7 @@ class PosOrderSummaryModel {
   final int offlineOrders;
   final int shopeeFoodOrders;
   final int grabFoodOrders;
+  final int xanhSmOrders;
   final int totalOrders;
   final int completedOrders;
   final int cancelledOrders;
@@ -33,11 +34,14 @@ class PosOrderSummaryModel {
   final int shopeeFoodOrdersPending;
   final int grabFoodOrdersCompleted;
   final int grabFoodOrdersPending;
+  final int xanhSmOrdersCompleted;
+  final int xanhSmOrdersPending;
 
   const PosOrderSummaryModel({
     this.offlineOrders              = 0,
     this.shopeeFoodOrders           = 0,
     this.grabFoodOrders             = 0,
+    this.xanhSmOrders               = 0,
     this.totalOrders                = 0,
     this.completedOrders            = 0,
     this.cancelledOrders            = 0,
@@ -48,6 +52,8 @@ class PosOrderSummaryModel {
     this.shopeeFoodOrdersPending    = 0,
     this.grabFoodOrdersCompleted    = 0,
     this.grabFoodOrdersPending      = 0,
+    this.xanhSmOrdersCompleted      = 0,
+    this.xanhSmOrdersPending        = 0,
   });
 
   factory PosOrderSummaryModel.fromJson(Map<String, dynamic> j) =>
@@ -55,6 +61,7 @@ class PosOrderSummaryModel {
         offlineOrders:               j['offlineOrders']               ?? 0,
         shopeeFoodOrders:            j['shopeeFoodOrders']            ?? 0,
         grabFoodOrders:              j['grabFoodOrders']              ?? 0,
+        xanhSmOrders:                j['xanhSmOrders']                ?? 0,
         totalOrders:                 j['totalOrders']                 ?? 0,
         completedOrders:             j['completedOrders']             ?? 0,
         cancelledOrders:             j['cancelledOrders']             ?? 0,
@@ -65,6 +72,8 @@ class PosOrderSummaryModel {
         shopeeFoodOrdersPending:     j['shopeeFoodOrdersPending']     ?? 0,
         grabFoodOrdersCompleted:     j['grabFoodOrdersCompleted']     ?? 0,
         grabFoodOrdersPending:       j['grabFoodOrdersPending']       ?? 0,
+        xanhSmOrdersCompleted:       j['xanhSmOrdersCompleted']       ?? 0,
+        xanhSmOrdersPending:         j['xanhSmOrdersPending']         ?? 0,
       );
 }
 
@@ -75,12 +84,14 @@ class PosRevenueSummaryModel {
   final double offlineRevenue;
   final double shopeeFoodRevenue;
   final double grabFoodRevenue;
+  final double xanhSmRevenue;
 
   const PosRevenueSummaryModel({
     this.totalRevenue      = 0,
     this.offlineRevenue    = 0,
     this.shopeeFoodRevenue = 0,
     this.grabFoodRevenue   = 0,
+    this.xanhSmRevenue     = 0,
   });
 
   factory PosRevenueSummaryModel.fromJson(Map<String, dynamic> j) =>
@@ -89,6 +100,7 @@ class PosRevenueSummaryModel {
         offlineRevenue:    _d(j['offlineRevenue']),
         shopeeFoodRevenue: _d(j['shopeeFoodRevenue']),
         grabFoodRevenue:   _d(j['grabFoodRevenue']),
+        xanhSmRevenue:     _d(j['xanhSmRevenue']),
       );
 }
 
@@ -265,7 +277,7 @@ class PosRecentOrderModel {
 // ── Top-level POS Dashboard Model ─────────────────────────────────────────────
 
 class PosSourceStatModel {
-  final String source;       // "TAKE_AWAY" | "DINE_IN" | "SHOPEE_FOOD" | "GRAB_FOOD"
+  final String source;       // "TAKE_AWAY" | "DINE_IN" | "SHOPEE_FOOD" | "GRAB_FOOD" | "XANH_SM"
   final int    totalItems;   // tổng sản phẩm
   final int    totalOrders;  // tổng số đơn
   final double totalRevenue; // tổng tiền

@@ -147,7 +147,9 @@ class PosOrderModel {
   });
 
   bool get isAppOrder =>
-      orderSource == 'SHOPEE_FOOD' || orderSource == 'GRAB_FOOD';
+      orderSource == 'SHOPEE_FOOD'
+          || orderSource == 'GRAB_FOOD'
+          || orderSource == 'XANH_SM';
 
   double get grossAfterDiscount => totalAmount - discountAmount;
 

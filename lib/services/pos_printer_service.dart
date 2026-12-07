@@ -15,12 +15,14 @@ class StoreProfile {
   final String? printerIp;
   final double  shopeeRate;
   final double  grabRate;
+  final double  xanhSmRate;
 
   const StoreProfile({
     required this.name, required this.address,
     required this.phone, this.printerIp,
     this.shopeeRate = 0.0,
     this.grabRate   = 0.0,
+    this.xanhSmRate = 0.0,
   });
   factory StoreProfile.fromJson(Map<String, dynamic> j) => StoreProfile(
     name:       j['name']      as String? ?? '',
@@ -29,6 +31,7 @@ class StoreProfile {
     printerIp:  j['printerIp'] as String?,
     shopeeRate: (j['shopeeRate'] as num?)?.toDouble() ?? 0.0,
     grabRate:   (j['grabRate']   as num?)?.toDouble() ?? 0.0,
+    xanhSmRate: (j['xanhSmRate'] as num?)?.toDouble() ?? 0.0,
   );
 }
 
@@ -46,6 +49,16 @@ class PrinterConfig {
 
   static double get shopeeRate => storeProfile?.shopeeRate ?? 0.0;
   static double get grabRate   => storeProfile?.grabRate   ?? 0.0;
+  static double get xanhSmRate => storeProfile?.xanhSmRate ?? 0.0;
+
+  /// Phí sàn theo platform string ('SHOPEE_FOOD' / 'GRAB_FOOD' / 'XANH_SM').
+  /// null hoặc không khớp (bán tại quán) → 0.
+  static double rateFor(String? platform) => switch (platform) {
+    'SHOPEE_FOOD' => shopeeRate,
+    'GRAB_FOOD'   => grabRate,
+    'XANH_SM'     => xanhSmRate,
+    _             => 0.0,
+  };
 
   /// Chỉ load thông tin cửa hàng — KHÔNG kết nối máy in.
   static Future<void> loadStoreInfo() async {
@@ -108,20 +121,31 @@ class BillAddon {
   });
 }
 
+class BillOption {
+  final String name;
+  final int    quantity;
+  const BillOption({
+    required this.name,
+    required this.quantity,
+  });
+}
+
 class BillItem {
-  final String          name;
-  final int             quantity;
-  final double          unitPrice;
-  final double          basePricePerUnit;
-  final int             discountPercent;
-  final List<BillAddon> addons;
-  final String?         weightLabel;
+  final String           name;
+  final int              quantity;
+  final double           unitPrice;
+  final double           basePricePerUnit;
+  final int              discountPercent;
+  final List<BillOption> options;
+  final List<BillAddon>  addons;
+  final String?          weightLabel;
   double get total => quantity * unitPrice;
   const BillItem({
     required this.name, required this.quantity,
     required this.unitPrice,
     this.basePricePerUnit = 0,
     this.discountPercent  = 0,
+    this.options = const [],
     this.addons = const [], this.weightLabel,
   });
 }
@@ -153,6 +177,8 @@ class BillData {
   /// Nếu null → không in QR (đơn cũ chưa có token).
   final String? invoiceToken;
 
+  final bool isInvoiceRequested;
+
   const BillData({
     this.userId,
     required this.orderCode, required this.printTime,
@@ -169,6 +195,7 @@ class BillData {
     this.vatBreakdown = const {},
     this.appOrderCode     = null,
     this.invoiceToken     = null,
+    this.isInvoiceRequested = false,   // ❖ THÊM: default false
   });
 
   @override
@@ -177,6 +204,7 @@ class BillData {
     sb.writeln('=== BillData ===');
     sb.writeln('orderCode: $orderCode');
     sb.writeln('invoiceToken: $invoiceToken');
+    sb.writeln('isInvoiceRequested: $isInvoiceRequested');
     sb.writeln('printTime: $printTime');
     sb.writeln('cashierName: $cashierName');
     sb.writeln('customerPhone: $customerPhone');
@@ -200,6 +228,9 @@ class BillData {
       sb.writeln('      discountPercent: ${item.discountPercent}');
       sb.writeln('      weightLabel: ${item.weightLabel}');
       sb.writeln('      total: ${item.total}');
+      for (final opt in item.options) {
+        sb.writeln('      option: ${opt.name} x${opt.quantity}');
+      }
       for (final addon in item.addons) {
         sb.writeln('      addon: ${addon.name} x${addon.quantity} @ ${addon.unitPrice} = ${addon.total}');
       }
@@ -322,7 +353,7 @@ class PosPrinterService {
   final _fmt = NumberFormat('#,###', 'vi_VN');
   String _f(double v) => _fmt.format(v);
 
-  // ── Layout constants ─────────────────────────────────────────
+  // ── Layout constants ────────────────────────────────────────
   static const int _width    = 48;
   static const int _colName  = 26;
   static const int _colQty   =  5;
@@ -343,7 +374,7 @@ class PosPrinterService {
   static const int _appCodeWidth  = 2; // bề rộng  (width)  1–8
   static const int _appCodeHeight = 2; // chiều cao (height) 1–8
 
-  // ── ESC/POS raw helpers ──────────────────────────────────────
+  // ── ESC/POS raw helpers ──────────────────────────────────
 
   List<int> _line(String text, {
     bool bold          = false,
@@ -440,7 +471,7 @@ class PosPrinterService {
     return buf;
   }
 
-  // ── Test TCP ─────────────────────────────────────────────────
+  // ── Test TCP ───────────────────────────────────────────────
   Future<bool> testConnection(String ip, {int port = 9100}) async {
     try {
       final s = await Socket.connect(ip, port,
@@ -450,7 +481,7 @@ class PosPrinterService {
     } catch (_) { return false; }
   }
 
-  // ── Scan subnet ──────────────────────────────────────────────
+  // ── Scan subnet ───────────────────────────────────────────
   Future<List<String>> scanForPrinters({
     void Function(int progress, int total)? onProgress,
   }) async {
@@ -490,7 +521,7 @@ class PosPrinterService {
     } catch (_) { return []; }
   }
 
-  // ── Build bill ───────────────────────────────────────────────
+  // ── Build bill ────────────────────────────────────────────
   Future<Uint8List> buildBill(BillData bill) async {
     final store = PrinterConfig.storeProfile;
     final buf   = <int>[];
@@ -498,7 +529,7 @@ class PosPrinterService {
     buf.addAll([0x1B, 0x40]);
     buf.addAll([0x1B, 0x74, 0]);
 
-    // ── Header ────────────────────────────────────────────────
+    // ── Header ────────────────────────────────────────────
     final storeName    = store?.name.isNotEmpty    == true ? store!.name    : '';
     final storeAddress = store?.address.isNotEmpty == true ? store!.address : '';
     final storePhone   = store?.phone.isNotEmpty   == true ? store!.phone   : '';
@@ -523,7 +554,7 @@ class PosPrinterService {
     buf.addAll(_line('HOA DON BAN HANG', bold: true, align: 1));
     buf.addAll(_hr());
 
-    // ── Mã đơn App: nhãn + mã đều phóng to ────────────────────
+    // ── Mã đơn App: nhãn + mã đều phóng to ──────────────────────
     // Đổi cỡ tại _appCodeWidth / _appCodeHeight ở đầu class (1–8).
     if (bill.appOrderCode != null && bill.appOrderCode!.isNotEmpty) {
       buf.addAll(_lineScaled(
@@ -544,7 +575,7 @@ class PosPrinterService {
 
     buf.addAll(_hr());
 
-    // ── Thông tin đơn ────────────────────────────────────────
+    // ── Thông tin đơn ──────────────────────────────────────
     final dateStr = DateFormat('dd/MM/yyyy').format(bill.printTime);
     final timeStr = DateFormat('HH:mm:ss').format(bill.printTime);
 
@@ -559,11 +590,11 @@ class PosPrinterService {
     }
     buf.addAll(_hr());
 
-    // ── Header cột ───────────────────────────────────────────
+    // ── Header cột ─────────────────────────────────────────
     buf.addAll(_row3('Ten mon', 'SL', 'Don gia', bold: true));
     buf.addAll(_hr(ch: '-'));
 
-    // ── Danh sách món ────────────────────────────────────────
+    // ── Danh sách món ─────────────────────────────────────
     if (bill.items.isNotEmpty) {
       for (int i = 0; i < bill.items.length; i++) {
         final item = bill.items[i];
@@ -586,7 +617,7 @@ class PosPrinterService {
     }
     buf.addAll(_hr());
 
-    // ── Tổng cộng ────────────────────────────────────────────────
+    // ── Tổng cộng ───────────────────────────────────────────
     final totalQty = bill.items.fold<int>(0, (s, i) => s + i.quantity);
 
     buf.addAll(_rowLR(
@@ -596,7 +627,7 @@ class PosPrinterService {
 
     buf.addAll(_rowLR(
       'Giam gia:',
-      '-${_f(bill.discountAmount)}d',
+      bill.discountAmount > 0 ? '-${_f(bill.discountAmount)}d' : '0d',
     ));
 
     if (bill.eVoucherDiscount > 0) {
@@ -630,16 +661,18 @@ class PosPrinterService {
 
     buf.addAll(_hr());
 
-    // ── QR xuất hóa đơn ──────────────────────────────────────
+    // ── QR xuất hóa đơn ──────────────────────────────────
     // Chỉ in nếu đơn có invoiceToken (UUID ngẫu nhiên từ backend).
     // URL dạng: https://www.original-taste.vn/invoice/{uuid}
     // UUID không đoán được → an toàn cho public access.
     // Danh sách user được in QR xuất hóa đơn:
     //   10 = demo/test POS
     //   16 = ot-447hvb
-    if (bill.invoiceToken != null &&
+    final bool shouldPrintQr = bill.invoiceToken != null &&
         bill.invoiceToken!.isNotEmpty &&
-        _qrInvoiceEnabledUserIds.contains(bill.userId)) {
+        (bill.isInvoiceRequested ||
+            _qrInvoiceEnabledUserIds.contains(bill.userId));
+    if (shouldPrintQr) {
       final qrUrl = '$_invoiceBaseUrl${bill.invoiceToken!}';
 
       buf.add(0x0A);
@@ -669,7 +702,7 @@ class PosPrinterService {
       buf.addAll(_hr());
     }
 
-    // ── Footer ────────────────────────────────────────────────
+    // ── Footer ────────────────────────────────────────────
     buf.addAll(_line('Tai cua hang co hang dong goi dong lanh!', align: 1));
     buf.addAll(_hr());
     buf.addAll(_line('Cam on quy khach - Hen gap lai!', align: 1));
@@ -680,7 +713,7 @@ class PosPrinterService {
     return Uint8List.fromList(buf);
   }
 
-  // ── Print ────────────────────────────────────────────────────
+  // ── Print ────────────────────────────────────────────────
   Future<PrintResult> print(BillData bill) async {
     final ip   = PrinterConfig.savedIp;
     final port = PrinterConfig.savedPort;
@@ -707,7 +740,7 @@ class PosPrinterService {
     }
   }
 
-  // ── Print với profile tạm ────────────────────────────────────
+  // ── Print với profile tạm ──────────────────────────────────
   Future<PrintResult> printWithProfile(StoreProfile profile, BillData bill) async {
     final ip   = profile.printerIp;
     final port = PrinterConfig.savedPort;
@@ -735,7 +768,7 @@ class PosPrinterService {
     }
   }
 
-  // ── Test page ────────────────────────────────────────────────
+  // ── Test page ────────────────────────────────────────────
   Future<PrintResult> printTestPage() async {
     final ip   = PrinterConfig.savedIp;
     final port = PrinterConfig.savedPort;
@@ -766,7 +799,7 @@ class PosPrinterService {
     }
   }
 
-  // ── Labels ───────────────────────────────────────────────────
+  // ── Labels ─────────────────────────────────────────────
 
   /// Nhãn ngắn của phương thức thanh toán — dùng trong dòng "Tong tien (...)".
   String _pmShort(String m) => switch (m) {
@@ -784,6 +817,7 @@ class PosPrinterService {
     'DINE_IN'     => 'Tai quay',
     'SHOPEE_FOOD' => 'Shopee Food',
     'GRAB_FOOD'   => 'Grab Food',
+    'XANH_SM'     => 'Xanh SM',
     _             => s,
   };
 }

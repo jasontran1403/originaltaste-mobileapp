@@ -59,6 +59,7 @@ class OrderCartState {
   final String sortMode;
   final String paymentMethod;
   final String orderNotes;
+  final bool issueInvoice;
 
   // Animated totals (read-only snapshot cho UI)
   final double animSubtotal;
@@ -81,6 +82,7 @@ class OrderCartState {
     this.sortMode        = 'name_asc',
     this.paymentMethod   = 'CASH',
     this.orderNotes      = '',
+    this.issueInvoice    = true,
     this.animSubtotal    = 0,
     this.animDiscount    = 0,
     this.animVat         = 0,
@@ -104,6 +106,7 @@ class OrderCartState {
     String?              sortMode,
     String?              paymentMethod,
     String?              orderNotes,
+    bool?                issueInvoice,
     double?              animSubtotal,
     double?              animDiscount,
     double?              animVat,
@@ -123,6 +126,7 @@ class OrderCartState {
     sortMode:         sortMode         ?? this.sortMode,
     paymentMethod:    paymentMethod    ?? this.paymentMethod,
     orderNotes:       orderNotes       ?? this.orderNotes,
+    issueInvoice:     issueInvoice     ?? this.issueInvoice,
     animSubtotal:     animSubtotal     ?? this.animSubtotal,
     animDiscount:     animDiscount     ?? this.animDiscount,
     animVat:          animVat          ?? this.animVat,
@@ -395,6 +399,9 @@ class OrderCartNotifier extends Notifier<OrderCartState> {
   void setOrderNotes(String notes) =>
       state = state.copyWith(orderNotes: notes);
 
+  void setIssueInvoice(bool v) =>
+      state = state.copyWith(issueInvoice: v);
+
   // ── Filter / Sort ──────────────────────────────────────────────
   void onSearch(String q) {
     _searchDebounce?.cancel();
@@ -450,6 +457,7 @@ class OrderCartNotifier extends Notifier<OrderCartState> {
       paymentMethod:   state.paymentMethod,
       type: state.orderMode == OrderMode.wholesale ? 'WHOLESALE' : 'RETAIL',
       notes: state.orderNotes.isEmpty ? null : state.orderNotes,
+      issueInvoice: state.issueInvoice,
       items: state.cartItems.map((c) => CreateOrderItemRequest(
         productId:       c.product.id,
         quantity:        c.quantity,

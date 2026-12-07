@@ -456,6 +456,15 @@ class PosService {
     throw Exception(res.message);
   }
 
+  Future<Map<String, dynamic>> getLastClose(int shiftId) async {
+    final res = await DioClient.instance.get<Map<String, dynamic>>(
+      '$_base/shifts/$shiftId/last-close',
+      fromData: (d) => _asMap(d),
+    );
+    if (res.isSuccess && res.data != null) return res.data!;
+    throw Exception(res.message);
+  }
+
   Future<Map<String, dynamic>> getShiftReport(int shiftId) async {
     final res = await DioClient.instance.get<Map<String, dynamic>>(
       '$_base/shifts/$shiftId/report',
@@ -485,6 +494,7 @@ class PosService {
     double? manualDiscountAmount,
     String? voucherCode,
     String? appOrderCode,
+    bool? requestInvoice,              // ❖ THÊM: khách yêu cầu xuất hóa đơn?
   }) async {
 
     // Convert CartItem to the format expected by backend
@@ -501,7 +511,9 @@ class PosService {
       }
 
       // IMPORTANT: Send overridden price if exists
-      final bool isAppSource = orderSource == 'SHOPEE_FOOD' || orderSource == 'GRAB_FOOD';
+      final bool isAppSource = orderSource == 'SHOPEE_FOOD'
+          || orderSource == 'GRAB_FOOD'
+          || orderSource == 'XANH_SM';
       if (cartItem.looseSale) {
         // Ý 2: bán xé lẻ → gửi giá tay + cờ looseSale + số lượng/đơn vị xé lẻ.
         // quantity luôn = 1 (1 dòng = 1 lần xé lẻ); số lượng thực nằm ở
@@ -607,6 +619,8 @@ class PosService {
     if (appOrderCode != null && appOrderCode.isNotEmpty)
       body['appOrderCode'] = appOrderCode;
 
+    if (requestInvoice == true) body['requestInvoice'] = true;
+
     final res = await DioClient.instance.post<PosOrderModel>(
       '$_base/orders',
       body: body,
@@ -665,6 +679,36 @@ class PosService {
 
     if (res.isSuccess && res.data != null) return res.data!;
     throw Exception(res.message);
+  }
+
+  // 2026-11-20: Lịch sử đơn của store hiện tại (không theo ca/ngày), PHÂN TRANG
+  //   cho bảng + infinity scroll ở store cầu nối xuất hóa đơn (vd store 9).
+  Future<({List<PosOrderModel> orders, bool hasMore})> getOrdersPage(int page, int size) async {
+    final res = await DioClient.instance.get<Map<String, dynamic>>(
+      '$_base/orders/all',
+      queryParams: {'page': page, 'size': size},
+      fromData: (d) => _asMap(d),
+    );
+    if (res.isSuccess && res.data != null) {
+      final m = res.data!;
+      final list = _asList(m['orders'])
+          .map((e) => PosOrderModel.fromJson(_asMap(e)))
+          .toList();
+      return (orders: list, hasMore: m['hasMore'] == true);
+    }
+    throw Exception(res.message);
+  }
+
+  // 2026-11-20: Sync 1 đơn (store nguồn, vd store 6) → copy sang store xuất
+  //   hóa đơn (vd store 9) với hậu tố -CP. Idempotent ở BE.
+  Future<void> syncOrderInvoice(int orderId, {List<Map<String, dynamic>>? items}) async {
+    final res = await DioClient.instance.post(
+      '$_base/orders/$orderId/sync-invoice',
+      body: items == null ? null : {'items': items},
+    );
+    if (!res.isSuccess) {
+      throw Exception(res.message.isNotEmpty ? res.message : 'Không đồng bộ được đơn');
+    }
   }
 
   Future<PosOrderModel> cancelOrder(int orderId, String password) async {

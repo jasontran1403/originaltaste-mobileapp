@@ -26,18 +26,21 @@ import 'dashboard_shared_widgets.dart';
 IconData _srcIcon(String s) => switch (s) {
   'SHOPEE_FOOD' => Icons.delivery_dining_outlined,
   'GRAB_FOOD'   => Icons.two_wheeler_outlined,
+  'XANH_SM'     => Icons.electric_moped_outlined,
   _             => Icons.storefront_outlined,
 };
 
 Color _srcColor(String s) => switch (s) {
   'SHOPEE_FOOD' => const Color(0xFFEE4D2D),
   'GRAB_FOOD'   => const Color(0xFF00B14F),
+  'XANH_SM'     => const Color(0xFF00B14F),
   _             => const Color(0xFF2563EB),
 };
 
 String _srcLabel(String s) => switch (s) {
   'SHOPEE_FOOD' => 'ShopeeFood',
   'GRAB_FOOD'   => 'GrabFood',
+  'XANH_SM'     => 'Xanh SM',
   _             => 'Offline',
 };
 
@@ -488,18 +491,22 @@ class _DashboardPosContentState extends ConsumerState<DashboardPosContent> {
     );
   }
 
-  // ── 4 Stat cards ─────────────────────────────────────────────
+  // ── 5 Stat cards (Take Away / Dine In / Shopee / Grab / Xanh SM) ──
   Widget _buildCards(PosDashboardModel d,
       {required int animKey, bool isNarrow = false}) {
     final tw = d.statFor('TAKE_AWAY');
     final di = d.statFor('DINE_IN');
     final sf = d.statFor('SHOPEE_FOOD');
     final gf = d.statFor('GRAB_FOOD');
+    final xs = d.statFor('XANH_SM');
 
     // ── Tính tổng ──────────────────────────────────────────────────
-    final totalOrders  = tw.totalOrders  + di.totalOrders  + sf.totalOrders  + gf.totalOrders;
-    final totalItems   = tw.totalItems   + di.totalItems   + sf.totalItems   + gf.totalItems;
-    final totalRevenue = tw.totalRevenue + di.totalRevenue + sf.totalRevenue + gf.totalRevenue;
+    final totalOrders  = tw.totalOrders  + di.totalOrders  + sf.totalOrders
+        + gf.totalOrders  + xs.totalOrders;
+    final totalItems   = tw.totalItems   + di.totalItems   + sf.totalItems
+        + gf.totalItems   + xs.totalItems;
+    final totalRevenue = tw.totalRevenue + di.totalRevenue + sf.totalRevenue
+        + gf.totalRevenue + xs.totalRevenue;
 
     final cards = [
       DashboardStatCard(
@@ -541,6 +548,16 @@ class _DashboardPosContentState extends ConsumerState<DashboardPosContent> {
         isCurrency: false,
         line1:      '${fmtNum(gf.totalOrders)} đơn',
         line2:      fmtCurrencyShort(gf.totalRevenue),
+      ),
+      DashboardStatCard(
+        key:        ValueKey('pos_c5_$animKey'),
+        icon:       Icons.electric_moped_outlined,
+        color:      const Color(0xFF00B14F),
+        title:      'Xanh SM',
+        value:      xs.totalItems.toDouble(),
+        isCurrency: false,
+        line1:      '${fmtNum(xs.totalOrders)} đơn',
+        line2:      fmtCurrencyShort(xs.totalRevenue),
       ),
     ];
 
@@ -635,6 +652,11 @@ class _DashboardPosContentState extends ConsumerState<DashboardPosContent> {
           Expanded(child: cards[2]), const SizedBox(width: 10),
           Expanded(child: cards[3]),
         ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: cards[4]), const SizedBox(width: 10),
+          const Expanded(child: SizedBox()),
+        ]),
       ]);
     }
 
@@ -643,10 +665,10 @@ class _DashboardPosContentState extends ConsumerState<DashboardPosContent> {
       summaryCard,
       const SizedBox(height: 10),
       Row(children: [
-        Expanded(child: cards[0]), const SizedBox(width: 10),
-        Expanded(child: cards[1]), const SizedBox(width: 10),
-        Expanded(child: cards[2]), const SizedBox(width: 10),
-        Expanded(child: cards[3]),
+        for (int i = 0; i < cards.length; i++) ...[
+          if (i > 0) const SizedBox(width: 10),
+          Expanded(child: cards[i]),
+        ],
       ]),
     ]);
   }
@@ -1059,6 +1081,7 @@ const List<_FilterDef> _kPosChartFilters = [
     children: [
       _FilterDef(value: 'SHOPEE_FOOD', label: 'Shopee', color: Color(0xFFEE4D2D)),
       _FilterDef(value: 'GRAB_FOOD',   label: 'Grab',   color: Color(0xFF00B14F)),
+      _FilterDef(value: 'XANH_SM',     label: 'Xanh SM', color: Color(0xFF00B14F)),
     ],
   ),
   _FilterDef(

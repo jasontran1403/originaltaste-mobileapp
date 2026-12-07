@@ -86,8 +86,10 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
   // App sales
   bool _sellShopee = false;
   bool _sellGrab = false;
+  bool _sellXanhSm = false;
   final _shopeePriceCtrl = TextEditingController();
   final _grabPriceCtrl = TextEditingController();
+  final _xanhSmPriceCtrl = TextEditingController();
 
   // Variant groups & Addon groups — dùng class từ draft models
   final List<VariantGroupDraft> _variantGroups = [];
@@ -110,10 +112,13 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
       // App sales
       _sellShopee = p.isShopeeFood;
       _sellGrab = p.isGrabFood;
-      final shopeeMenu = p.appMenus.where((m) => m.platform == 'SHOPEE_FOOD' && m.isActive).firstOrNull;
-      final grabMenu = p.appMenus.where((m) => m.platform == 'GRAB_FOOD' && m.isActive).firstOrNull;
-      _shopeePriceCtrl.text = shopeeMenu?.price.toStringAsFixed(0) ?? '';
-      _grabPriceCtrl.text = grabMenu?.price.toStringAsFixed(0) ?? '';
+      _sellXanhSm = p.isXanhSm;
+      _shopeePriceCtrl.text =
+          p.activeMenuFor('SHOPEE_FOOD')?.price.toStringAsFixed(0) ?? '';
+      _grabPriceCtrl.text =
+          p.activeMenuFor('GRAB_FOOD')?.price.toStringAsFixed(0) ?? '';
+      _xanhSmPriceCtrl.text =
+          p.activeMenuFor('XANH_SM')?.price.toStringAsFixed(0) ?? '';
 
       // Load variants & addons
       for (final v in p.variants.where((v) => !v.isAddonGroup)) {
@@ -135,6 +140,7 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
     _priceCtrl.dispose();
     _shopeePriceCtrl.dispose();
     _grabPriceCtrl.dispose();
+    _xanhSmPriceCtrl.dispose();
     super.dispose();
   }
 
@@ -166,10 +172,13 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
         'categoryId':  _selCat!.id,
         'isShopeeFood': _sellShopee,
         'isGrabFood':   _sellGrab,
+        'isXanhSm':     _sellXanhSm,
         if (_sellShopee)
           'shopeePrice': double.tryParse(_shopeePriceCtrl.text) ?? 0,
         if (_sellGrab)
           'grabPrice': double.tryParse(_grabPriceCtrl.text) ?? 0,
+        if (_sellXanhSm)
+          'xanhSmPrice': double.tryParse(_xanhSmPriceCtrl.text) ?? 0,
         if (imageUrl != null) 'imageUrl': imageUrl,
       };
 
@@ -335,10 +344,13 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
                   isDark: isDark,
                   sellShopee: _sellShopee,
                   sellGrab: _sellGrab,
+                  sellXanhSm: _sellXanhSm,
                   shopeePriceCtrl: _shopeePriceCtrl,
                   grabPriceCtrl: _grabPriceCtrl,
+                  xanhSmPriceCtrl: _xanhSmPriceCtrl,
                   onShopeeChanged: (v) => setState(() => _sellShopee = v),
                   onGrabChanged: (v) => setState(() => _sellGrab = v),
+                  onXanhSmChanged: (v) => setState(() => _sellXanhSm = v),
                 ),
                 const SizedBox(height: 20),
 
@@ -539,18 +551,21 @@ class _CategoryDropdown extends StatelessWidget {
 
 // ── App Sales Section ──────────────────────────────────────────
 class _AppSalesSection extends StatelessWidget {
-  final bool isDark, sellShopee, sellGrab;
-  final TextEditingController shopeePriceCtrl, grabPriceCtrl;
-  final ValueChanged<bool> onShopeeChanged, onGrabChanged;
+  final bool isDark, sellShopee, sellGrab, sellXanhSm;
+  final TextEditingController shopeePriceCtrl, grabPriceCtrl, xanhSmPriceCtrl;
+  final ValueChanged<bool> onShopeeChanged, onGrabChanged, onXanhSmChanged;
 
   const _AppSalesSection({
     required this.isDark,
     required this.sellShopee,
     required this.sellGrab,
+    required this.sellXanhSm,
     required this.shopeePriceCtrl,
     required this.grabPriceCtrl,
+    required this.xanhSmPriceCtrl,
     required this.onShopeeChanged,
     required this.onGrabChanged,
+    required this.onXanhSmChanged,
   });
 
   @override
@@ -597,6 +612,19 @@ class _AppSalesSection extends StatelessWidget {
           onChanged: onGrabChanged,
           priceCtrl: sellGrab ? grabPriceCtrl : null,
           priceLabel: 'Giá GrabFood *',
+        ),
+        const SizedBox(height: 10),
+
+        _AppToggleCard(
+          isDark: isDark,
+          icon: Icons.electric_moped_outlined,
+          color: const Color(0xFF00B14F),
+          title: 'Xanh SM Ngon',
+          subtitle: sellXanhSm ? 'Đang bán — nhập giá bên dưới' : 'Không bán trên Xanh SM',
+          value: sellXanhSm,
+          onChanged: onXanhSmChanged,
+          priceCtrl: sellXanhSm ? xanhSmPriceCtrl : null,
+          priceLabel: 'Giá Xanh SM *',
         ),
       ],
     );

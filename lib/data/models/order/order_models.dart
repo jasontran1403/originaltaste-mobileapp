@@ -499,6 +499,7 @@ class CreateOrderRequest {
   final String paymentMethod;
   final String? notes;
   final String? type;
+  final bool issueInvoice;
   final List<CreateOrderItemRequest> items;
 
   const CreateOrderRequest({
@@ -509,6 +510,7 @@ class CreateOrderRequest {
     this.type,
     required this.paymentMethod,
     this.notes,
+    this.issueInvoice = true,
     required this.items,
   });
 
@@ -520,6 +522,7 @@ class CreateOrderRequest {
     'type':          type,
     'paymentMethod': paymentMethod,
     if (notes != null) 'notes': notes,
+    'issueInvoice': issueInvoice,
     'items': items.map((e) => e.toJson()).toList(),
   };
 }

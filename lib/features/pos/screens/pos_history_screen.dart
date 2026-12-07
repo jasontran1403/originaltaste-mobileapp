@@ -1,5 +1,6 @@
 // lib/features/pos/screens/pos_history_screen.dart
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:originaltaste/services/pos_service.dart';
 import 'package:originaltaste/data/models/pos/pos_shift_model.dart';
@@ -15,6 +16,7 @@ class _D {
   static const shopee   = Color(0xFFEE4D2D);
   static const takeaway = Color(0xFF0EA5E9);
   static const dineIn   = Color(0xFF0D9488);
+  static const xanhSm   = Color(0xFF00B14F);
   static const offline  = Color(0xFF94A3B8);
 
   static Color srcColor(String src) => switch (src) {
@@ -22,6 +24,7 @@ class _D {
     'DINE_IN'     => dineIn,
     'SHOPEE_FOOD' => shopee,
     'GRAB_FOOD'   => grab,
+    'XANH_SM'     => xanhSm,
     _             => offline,
   };
 
@@ -30,6 +33,7 @@ class _D {
     'DINE_IN'     => 'Dine In',
     'SHOPEE_FOOD' => 'Shopee',
     'GRAB_FOOD'   => 'Grab',
+    'XANH_SM'     => 'Xanh SM',
     _             => 'Offline',
   };
 }
@@ -156,6 +160,15 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
   @override
   bool get wantKeepAlive => true;
 
+  // 2026-11-20: Xử lý riêng theo TÀI KHOẢN (user id), khớp cấu hình cầu nối HĐ.
+  //   • user id 3 (store 6) → mỗi đơn có nút "Sync HĐ" đẩy copy sang store 9.
+  //   • user id 16 (store 9) → lịch sử là BẢNG, không ca/ngày/báo cáo, infinity scroll.
+  static const int _kSourceUserId = 3;
+  static const int _kBridgeUserId = 16;
+  int? _userId;
+  bool get _isSource => _userId == _kSourceUserId;
+  bool get _isBridge => _userId == _kBridgeUserId;
+
   List<PosShiftModel> _shifts = [];
   PosShiftModel?      _selShift;
   List<PosOrderModel> _orders = [];
@@ -165,7 +178,55 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
   String _selectedDate  = DateTime.now().toString().substring(0, 10);
 
   @override
-  void initState() { super.initState(); _loadShifts(); }
+  void initState() {
+    super.initState();
+    _userId = AuthService.instance.currentUserId;
+    if (_isBridge) {
+      _loadingShifts = false;   // store cầu nối: dùng bảng riêng (_AllOrdersTable)
+    } else {
+      _loadShifts();
+    }
+  }
+
+  // Store nguồn (user 3): đồng bộ 1 đơn sang store xuất hóa đơn (-CP).
+  //
+  // Luồng 2026-11-28:
+  //   bấm "Sync HĐ"
+  //     → sheet chi tiết đơn (sửa giá + tỷ suất thuế từng dòng)
+  //       → bấm "Xác nhận đồng bộ" → modal xác nhận
+  //          • Hủy     : đóng modal, sheet chi tiết GIỮ NGUYÊN để sửa tiếp
+  //          • Xác nhận: sheet đóng và trả override → mới gọi API đồng bộ
+  //   Đóng sheet bằng nút X / vuốt xuống → overrides == null → không làm gì.
+  Future<void> _syncOrder(PosOrderModel order) async {
+    final overrides = await showModalBottomSheet<List<Map<String, dynamic>>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _SyncInvoiceSheet(order: order),
+    );
+    if (overrides == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await PosService.instance.syncOrderInvoice(order.id, items: overrides);
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(
+        content: Text('Đã đồng bộ đơn ${order.orderCode} sang hóa đơn'),
+        backgroundColor: const Color(0xFF10B981),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ));
+      final shiftId = _selShift?.id;
+      if (shiftId != null) await _loadOrders(shiftId);
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(
+        content: Text(e.toString().replaceFirst('Exception: ', '')),
+        backgroundColor: Colors.orange,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ));
+    }
+  }
 
   Future<void> _loadShifts() async {
     setState(() => _loadingShifts = true);
@@ -548,10 +609,24 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
     final textSecondary = widget.isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
     const topRowH       = 57.0;
 
+    // 2026-11-20: Store cầu nối xuất hóa đơn (user id 16 / store 9): lịch sử là
+    //   BẢNG đơn (mới → cũ) + infinity scroll, KHÔNG ca/ngày, KHÔNG báo cáo.
+    if (_isBridge) {
+      return _AllOrdersTable(
+        isDark: widget.isDark,
+        surfaceColor: widget.surfaceColor,
+        borderColor: widget.borderColor,
+        bgColor: widget.bgColor,
+        formatMoney: _fmt,
+        formatDate: _fmtDT,
+        onTapOrder: _showDetail,
+      );
+    }
+
     return Row(children: [
 
-      // ══ Sidebar ════════════════════════════════════════════
-      Container(
+      // ══ Sidebar (ẩn với store cầu nối xuất hóa đơn — xem toàn bộ, không ca) ══
+      if (!_isBridge) Container(
         width: 190,
         decoration: BoxDecoration(
           color: widget.surfaceColor,
@@ -676,7 +751,7 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
               color: widget.surfaceColor,
               height: topRowH,
               padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: _selShift != null && _orders.isNotEmpty
+              child: _orders.isNotEmpty && (_isBridge || _selShift != null)
                   ? Row(children: [
                 _StatCard(label: 'Tổng đơn',     value: '$_orderCount',             valueColor: textPrimary,              isDark: widget.isDark, icon: Icons.receipt_long_outlined),
                 const SizedBox(width: 8),
@@ -693,12 +768,14 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
                   ),
                   const SizedBox(width: 8),
                 ],
-                _ExportIconButton(
-                  isDark: widget.isDark,
-                  surfaceColor: widget.surfaceColor,
-                  borderColor: widget.borderColor,
-                  selectedShift: _selShift,
-                ),
+                // Store cầu nối xuất hóa đơn: KHÔNG có nút báo cáo.
+                if (!_isBridge)
+                  _ExportIconButton(
+                    isDark: widget.isDark,
+                    surfaceColor: widget.surfaceColor,
+                    borderColor: widget.borderColor,
+                    selectedShift: _selShift,
+                  ),
               ])
                   : Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 if (_canReopenSelectedShift) ...[
@@ -708,12 +785,13 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
                   ),
                   const SizedBox(width: 8),
                 ],
-                _ExportIconButton(
-                  isDark: widget.isDark,
-                  surfaceColor: widget.surfaceColor,
-                  borderColor: widget.borderColor,
-                  selectedShift: _selShift,
-                ),
+                if (!_isBridge)
+                  _ExportIconButton(
+                    isDark: widget.isDark,
+                    surfaceColor: widget.surfaceColor,
+                    borderColor: widget.borderColor,
+                    selectedShift: _selShift,
+                  ),
               ]),
             ),
             Divider(height: 1, color: widget.borderColor),
@@ -741,7 +819,7 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
             Expanded(
               child: _loadingOrders
                   ? Center(child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary))
-                  : _selShift == null
+                  : (!_isBridge && _selShift == null)
                   ? _EmptyHint(icon: Icons.touch_app_outlined, message: 'Chọn một ca để xem đơn hàng', isDark: widget.isDark)
                   : _filtered.isEmpty
                   ? _EmptyHint(icon: Icons.receipt_long_outlined, message: 'Không có đơn hàng', isDark: widget.isDark)
@@ -760,6 +838,8 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
                     onTap: () => _showDetail(_filtered[i]),
                     onDelete: () => _deleteOrder(_filtered[i]),
                     onTogglePayment: () => _togglePayment(_filtered[i]),
+                    // 2026-11-20: chỉ store nguồn (vd 6) mới có nút đồng bộ HĐ.
+                    onSync: _isSource ? () => _syncOrder(_filtered[i]) : null,
                   ),
                 ),
               ),
@@ -799,14 +879,15 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
     final currentUserId = AuthService.instance.currentUserId;
 
     final isAppOrder  = order.orderSource == 'SHOPEE_FOOD' ||
-        order.orderSource == 'GRAB_FOOD';
+        order.orderSource == 'GRAB_FOOD' ||
+        order.orderSource == 'XANH_SM';
     final appPlatform = order.orderSource;
 
     // ── Build BillItem (giống autoPrint) ─────────────────────
     final billItems = order.items.map((item) {
 
-      // Parse addons
-      final addons = <BillAddon>[];
+      final addons  = <BillAddon>[];
+      final options = <BillOption>[];
       for (final variant in item.selectedIngredients) {
         final groupName   = variant['variantGroupName'] as String? ?? '';
         final ingredients = variant['selectedIngredients'] as List<dynamic>? ?? [];
@@ -815,22 +896,25 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
         for (final ing in ingredients) {
           final ingMap     = ing as Map<String, dynamic>;
           final addonPrice = (ingMap['addonPrice'] as num?)?.toDouble();
+          final name  = ingMap['ingredientName'] as String? ?? '';
+          final count = ingMap['selectedCount']  as int?    ?? 1;
+          final countPerUnit = item.quantity > 0
+              ? (count / item.quantity).round()
+              : count;
           if (isAddonGroup || (addonPrice != null && addonPrice > 0)) {
-            final name  = ingMap['ingredientName'] as String? ?? '';
-            final count = ingMap['selectedCount']  as int?    ?? 1;
             final price = addonPrice ?? 0.0;
             if (price > 0 && count > 0) {
-              // count từ DB đã = selectedCount × item.quantity (sau fix backend)
-              // chia ngược lại để ra count per unit — giống autoPrint a.quantity
-              final countPerUnit = item.quantity > 0
-                  ? (count / item.quantity).round()
-                  : count;
               addons.add(BillAddon(
                 name:      name,
                 quantity:  countPerUnit > 0 ? countPerUnit : count,
                 unitPrice: price,
               ));
             }
+          } else if (!item.looseSale && count > 0) {
+            options.add(BillOption(
+              name:     name,
+              quantity: countPerUnit > 0 ? countPerUnit : count,
+            ));
           }
         }
       }
@@ -858,6 +942,7 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
         unitPrice:        unitPriceToPrint,
         basePricePerUnit: unitPriceToPrint,
         discountPercent:  item.discountPercent,
+        options:          options,
         addons:           addons,
         weightLabel:      item.looseLabel,   // ← Ý 2: "2 Miếng"
       );
@@ -1005,6 +1090,7 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
         printerIp:  printerIp.trim(),
         shopeeRate: (storeInfo['shopeeRate'] as num?)?.toDouble() ?? 0.0,
         grabRate:   (storeInfo['grabRate']   as num?)?.toDouble() ?? 0.0,
+        xanhSmRate: (storeInfo['xanhSmRate'] as num?)?.toDouble() ?? 0.0,
       );
       final result =
       await PosPrinterService.instance.printWithProfile(tempProfile, bill);
@@ -1607,6 +1693,161 @@ class _StockImportHistoryTabState extends State<_StockImportHistoryTab>
 }
 
 // ═══════════════════════════════════════════════════════════════
+// All-Orders Table (store cầu nối xuất hóa đơn) — bảng + infinity scroll
+// ═══════════════════════════════════════════════════════════════
+
+class _AllOrdersTable extends StatefulWidget {
+  final bool isDark;
+  final Color surfaceColor, borderColor, bgColor;
+  final String Function(double) formatMoney;
+  final String Function(int)    formatDate;
+  final void Function(PosOrderModel) onTapOrder;
+
+  const _AllOrdersTable({
+    required this.isDark,
+    required this.surfaceColor,
+    required this.borderColor,
+    required this.bgColor,
+    required this.formatMoney,
+    required this.formatDate,
+    required this.onTapOrder,
+  });
+
+  @override
+  State<_AllOrdersTable> createState() => _AllOrdersTableState();
+}
+
+class _AllOrdersTableState extends State<_AllOrdersTable> {
+  static const int _pageSize = 30;
+  final ScrollController _sc = ScrollController();
+  final List<PosOrderModel> _orders = [];
+  int  _page        = 0;
+  bool _hasMore     = true;
+  bool _loading     = false;   // nạp trang đầu / refresh
+  bool _loadingMore = false;   // nạp thêm khi scroll
+
+  @override
+  void initState() {
+    super.initState();
+    _sc.addListener(_onScroll);
+    _loadFirst();
+  }
+
+  @override
+  void dispose() { _sc.removeListener(_onScroll); _sc.dispose(); super.dispose(); }
+
+  void _onScroll() {
+    if (!_hasMore || _loadingMore || _loading) return;
+    if (_sc.position.pixels >= _sc.position.maxScrollExtent - 320) _loadMore();
+  }
+
+  Future<void> _loadFirst() async {
+    setState(() { _loading = true; });
+    try {
+      final r = await PosService.instance.getOrdersPage(0, _pageSize);
+      if (!mounted) return;
+      setState(() {
+        _orders..clear()..addAll(r.orders);
+        _hasMore = r.hasMore;
+        _page    = 0;
+      });
+    } catch (_) {} finally { if (mounted) setState(() => _loading = false); }
+  }
+
+  Future<void> _loadMore() async {
+    setState(() => _loadingMore = true);
+    try {
+      final next = _page + 1;
+      final r = await PosService.instance.getOrdersPage(next, _pageSize);
+      if (!mounted) return;
+      setState(() {
+        _orders.addAll(r.orders);
+        _hasMore = r.hasMore;
+        _page    = next;
+      });
+    } catch (_) {} finally { if (mounted) setState(() => _loadingMore = false); }
+  }
+
+  TextStyle _h(Color c) => TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: c, letterSpacing: 0.3);
+
+  @override
+  Widget build(BuildContext context) {
+    final cs            = Theme.of(context).colorScheme;
+    final textPrimary   = widget.isDark ? Colors.white : const Color(0xFF0F172A);
+    final textSecondary = widget.isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    return Container(
+      color: widget.bgColor,
+      child: Column(children: [
+        // Header bảng
+        Container(
+          color: widget.surfaceColor,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(children: [
+            Expanded(flex: 4, child: Text('Mã đơn', style: _h(textSecondary))),
+            Expanded(flex: 4, child: Text('Thời gian', style: _h(textSecondary))),
+            Expanded(flex: 3, child: Text('Tổng tiền', textAlign: TextAlign.right, style: _h(textSecondary))),
+            Expanded(flex: 2, child: Text('T.Toán', textAlign: TextAlign.right, style: _h(textSecondary))),
+          ]),
+        ),
+        Divider(height: 1, color: widget.borderColor),
+        Expanded(
+          child: _loading
+              ? Center(child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary))
+              : _orders.isEmpty
+              ? _EmptyHint(icon: Icons.receipt_long_outlined, message: 'Chưa có đơn nào', isDark: widget.isDark)
+              : RefreshIndicator(
+            onRefresh: _loadFirst,
+            child: ListView.builder(
+              controller: _sc,
+              padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 12),
+              itemCount: _orders.length + (_hasMore ? 1 : 0),
+              itemBuilder: (_, i) {
+                if (i >= _orders.length) {
+                  return const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Center(child: SizedBox(width: 20, height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2))),
+                  );
+                }
+                final o      = _orders[i];
+                final isCash = o.paymentMethod == 'CASH';
+                return InkWell(
+                  onTap: () => widget.onTapOrder(o),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: i.isEven
+                          ? Colors.transparent
+                          : (widget.isDark ? Colors.white.withOpacity(0.02) : Colors.black.withOpacity(0.015)),
+                      border: Border(bottom: BorderSide(color: widget.borderColor.withOpacity(0.5))),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                    child: Row(children: [
+                      Expanded(flex: 4, child: Text(o.orderCode,
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: textPrimary),
+                          overflow: TextOverflow.ellipsis)),
+                      Expanded(flex: 4, child: Text(widget.formatDate(o.createdAt),
+                          style: TextStyle(fontSize: 11, color: textSecondary))),
+                      Expanded(flex: 3, child: Text('${widget.formatMoney(o.finalAmount)}đ',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: cs.primary))),
+                      Expanded(flex: 2, child: Text(isCash ? 'Tiền mặt' : 'CK',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600,
+                              color: isCash ? const Color(0xFF10B981) : const Color(0xFF3B82F6)))),
+                    ]),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
 // Order Tile
 // ═══════════════════════════════════════════════════════════════
 
@@ -1617,12 +1858,14 @@ class _OrderTile extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onDelete;
   final VoidCallback onTogglePayment;
+  final VoidCallback? onSync;   // 2026-11-20: store nguồn (vd 6) → nút đồng bộ HĐ
   final bool isDark;
   final Color surfaceColor, borderColor;
 
   const _OrderTile({
     required this.order, required this.formatMoney, required this.formatDate,
     required this.onTap, required this.onDelete, required this.onTogglePayment,
+    this.onSync,
     required this.isDark, required this.surfaceColor, required this.borderColor,
   });
 
@@ -1744,6 +1987,26 @@ class _OrderTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
+              // 2026-11-20: Nút đồng bộ sang hóa đơn (chỉ store nguồn, vd store 6)
+              if (onSync != null) ...[
+                GestureDetector(
+                  onTap: onSync,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF6366F1).withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(7),
+                      border: Border.all(color: const Color(0xFF6366F1).withOpacity(0.25)),
+                    ),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: const [
+                      Icon(Icons.sync_rounded, size: 13, color: Color(0xFF6366F1)),
+                      SizedBox(width: 3),
+                      Text('Sync HĐ', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF6366F1))),
+                    ]),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
               // Delete button
               GestureDetector(
                 onTap: onDelete,
@@ -1895,7 +2158,9 @@ class _OrderDetailSheet extends StatelessWidget {
                 ),
               ),
             ]),
-            if ((order.orderSource == 'SHOPEE_FOOD' || order.orderSource == 'GRAB_FOOD') &&
+            if ((order.orderSource == 'SHOPEE_FOOD'
+                || order.orderSource == 'GRAB_FOOD'
+                || order.orderSource == 'XANH_SM') &&
                 order.appOrderCode != null && order.appOrderCode!.isNotEmpty) ...[
               const SizedBox(height: 4),
               Row(children: [
@@ -2113,7 +2378,8 @@ class _OrderDetailSheet extends StatelessWidget {
 
   double calculateItemSubtotal(PosOrderItemModel item) {
     final isAppOrder = order.orderSource == 'SHOPEE_FOOD' ||
-        order.orderSource == 'GRAB_FOOD';
+        order.orderSource == 'GRAB_FOOD' ||
+        order.orderSource == 'XANH_SM';
     final isTakeAwayOrDineIn = order.orderSource == 'TAKE_AWAY' ||
         order.orderSource == 'DINE_IN';
 
@@ -2211,7 +2477,8 @@ class _OrderDetailSheet extends StatelessWidget {
     }
 
     final bool isAppOrder = order.orderSource == 'SHOPEE_FOOD' ||
-        order.orderSource == 'GRAB_FOOD';
+        order.orderSource == 'GRAB_FOOD' ||
+        order.orderSource == 'XANH_SM';
 
     final bool isTakeAwayOrDineIn = order.orderSource == 'TAKE_AWAY' ||
         order.orderSource == 'DINE_IN';
@@ -2865,5 +3132,450 @@ class _EmptyHint extends StatelessWidget {
       const SizedBox(height: 10),
       Text(message, style: TextStyle(color: txtSec, fontSize: 13)),
     ]));
+  }
+}
+class _SyncInvoiceSheet extends StatefulWidget {
+  final PosOrderModel order;
+  const _SyncInvoiceSheet({required this.order});
+
+  @override
+  State<_SyncInvoiceSheet> createState() => _SyncInvoiceSheetState();
+}
+
+class _SyncInvoiceSheetState extends State<_SyncInvoiceSheet> {
+  final _fmt = NumberFormat.decimalPattern('vi_VN');
+  static const List<int> _vatOptions = [0, 8, 10, 12];
+  late final List<TextEditingController> _ctrls;
+  late final List<int> _vatPcts;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrls = widget.order.items
+        .map((it) => TextEditingController(text: _fmt.format(it.finalUnitPrice.round())))
+        .toList();
+    _vatPcts = widget.order.items
+        .map((it) => _SyncVatRule.defaultFor(it.productName))
+        .toList();
+  }
+
+  @override
+  void dispose() {
+    for (final c in _ctrls) c.dispose();
+    super.dispose();
+  }
+
+  double _priceAt(int i) {
+    final raw = _ctrls[i].text.replaceAll('.', '').replaceAll(',', '').trim();
+    return double.tryParse(raw) ?? widget.order.items[i].finalUnitPrice;
+  }
+
+  double _qtyAt(int i) {
+    final it = widget.order.items[i];
+    if (it.looseSale && it.looseQuantity != null) return it.looseQuantity!;
+    return it.quantity.toDouble();
+  }
+
+  double get _total {
+    double t = 0;
+    for (int i = 0; i < widget.order.items.length; i++) {
+      t += _priceAt(i) * _qtyAt(i);
+      t += widget.order.items[i].addonAmount;
+    }
+    return t;
+  }
+
+  double get _totalVat {
+    double v = 0;
+    for (int i = 0; i < widget.order.items.length; i++) {
+      final gross = _priceAt(i) * _qtyAt(i) + widget.order.items[i].addonAmount;
+      final p = _vatPcts[i];
+      if (p > 0) v += gross * p / (100 + p);
+    }
+    return v;
+  }
+
+  List<Map<String, dynamic>> _buildOverrides() => [
+    for (int i = 0; i < widget.order.items.length; i++)
+      {
+        'itemId': widget.order.items[i].id,
+        'unitPrice': _priceAt(i),
+        'vatPercent': _vatPcts[i],
+      },
+  ];
+
+  Future<void> _confirm() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => _SyncConfirmDialog(
+        orderCode: widget.order.orderCode,
+        itemCount: widget.order.items.length,
+        total: _total,
+        totalVat: _totalVat,
+        fmt: _fmt,
+      ),
+    );
+    if (ok != true) return;            // Hủy → giữ nguyên sheet chi tiết
+    if (!mounted) return;
+    Navigator.of(context).pop(_buildOverrides());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final txt = isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A);
+    final txtSec = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final border = isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
+    final field = isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC);
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Container(
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.92),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(width: 40, height: 4, decoration: BoxDecoration(
+                color: txtSec.withOpacity(0.3), borderRadius: BorderRadius.circular(2))),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Row(children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Đồng bộ hóa đơn', style: TextStyle(
+                      color: txt, fontSize: 16, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text('Đơn ${widget.order.orderCode}', style: TextStyle(
+                      color: txtSec, fontSize: 12)),
+                ])),
+                IconButton(onPressed: () => Navigator.pop(context),
+                    icon: Icon(Icons.close, color: txtSec)),
+              ]),
+            ),
+            const SizedBox(height: 4),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                itemCount: widget.order.items.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (_, i) {
+                  final it = widget.order.items[i];
+                  final qtyLabel = it.looseSale && it.looseQuantity != null
+                      ? '${_fmt.format(it.looseQuantity!)} ${it.looseUnit ?? ''}'.trim()
+                      : 'SL ${it.quantity}';
+                  return Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: border),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(it.productName, maxLines: 2, overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: txt, fontSize: 14, fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 2),
+                          Text(qtyLabel, style: TextStyle(color: txtSec, fontSize: 12)),
+                        ])),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                          width: 120,
+                          child: TextField(
+                            controller: _ctrls[i],
+                            keyboardType: TextInputType.number,
+                            textAlign: TextAlign.right,
+                            inputFormatters: [_ThousandsFormatter()],
+                            onChanged: (_) => setState(() {}),
+                            style: TextStyle(color: txt, fontSize: 14, fontWeight: FontWeight.w700),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              filled: true,
+                              fillColor: field,
+                              suffixText: 'đ',
+                              suffixStyle: TextStyle(color: txtSec, fontSize: 12),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: BorderSide(color: border),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: BorderSide(color: border),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                          width: 96,
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+                            Text('Thành tiền', style: TextStyle(color: txtSec, fontSize: 11)),
+                            const SizedBox(height: 2),
+                            Text('${_fmt.format((_priceAt(i) * _qtyAt(i) + it.addonAmount).round())} đ',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(color: txt, fontSize: 14, fontWeight: FontWeight.w700)),
+                          ]),
+                        ),
+                      ]),
+                      const SizedBox(height: 10),
+                      Row(children: [
+                        Text('Thuế suất', style: TextStyle(color: txtSec, fontSize: 12)),
+                        const Spacer(),
+                        ..._vatOptions.map((p) {
+                          final sel = _vatPcts[i] == p;
+                          return Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: GestureDetector(
+                              onTap: () => setState(() => _vatPcts[i] = p),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: sel ? const Color(0xFF10B981) : field,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: sel ? const Color(0xFF10B981) : border),
+                                ),
+                                child: Text('$p%', style: TextStyle(
+                                    color: sel ? Colors.white : txt,
+                                    fontSize: 12, fontWeight: FontWeight.w600)),
+                              ),
+                            ),
+                          );
+                        }),
+                      ]),
+                    ]),
+                  );
+                },
+              ),
+            ),
+            Container(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + MediaQuery.of(context).padding.bottom),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: border)),
+              ),
+              child: Row(children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text('Thuế VAT: ${_fmt.format(_totalVat.round())} đ',
+                      style: TextStyle(color: txtSec, fontSize: 12)),
+                  const SizedBox(height: 2),
+                  Text('Tổng tiền', style: TextStyle(color: txtSec, fontSize: 12)),
+                  const SizedBox(height: 2),
+                  Text('${_fmt.format(_total.round())} đ', style: TextStyle(
+                      color: txt, fontSize: 18, fontWeight: FontWeight.w800)),
+                ]),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: _confirm,
+                    icon: const Icon(Icons.sync, size: 18),
+                    label: const Text('Xác nhận đồng bộ'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF10B981),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Modal xác nhận trước khi thực sự gọi API đồng bộ.
+///   • "Đồng bộ ngay" → pop(true)  → sheet chi tiết đóng, gọi API.
+///   • "Hủy"          → pop(false) → chỉ đóng modal này, sheet chi tiết
+///                      vẫn mở nguyên trạng để user sửa tiếp.
+class _SyncConfirmDialog extends StatelessWidget {
+  final String orderCode;
+  final int itemCount;
+  final double total;
+  final double totalVat;
+  final NumberFormat fmt;
+
+  const _SyncConfirmDialog({
+    required this.orderCode,
+    required this.itemCount,
+    required this.total,
+    required this.totalVat,
+    required this.fmt,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final txt    = isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A);
+    final txtSec = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final border = isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
+
+    Widget row(String label, String value, {bool strong = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(color: txtSec, fontSize: 13)),
+          Text(value,
+              style: TextStyle(
+                color: strong ? const Color(0xFF10B981) : txt,
+                fontSize: strong ? 17 : 13,
+                fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
+              )),
+        ],
+      ),
+    );
+
+    return AlertDialog(
+      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+      contentPadding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+      title: Row(children: [
+        Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: const Color(0xFF10B981).withOpacity(0.12),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: const Icon(Icons.sync_rounded, color: Color(0xFF10B981), size: 20),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text('Xác nhận đồng bộ',
+              style: TextStyle(color: txt, fontSize: 17, fontWeight: FontWeight.w800)),
+        ),
+      ]),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Đơn sẽ được đẩy một bản sao sang cửa hàng xuất hóa đơn. '
+                'Hành động này không thể hoàn tác từ màn hình này.',
+            style: TextStyle(color: txtSec, fontSize: 13, height: 1.45),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              border: Border.all(color: border),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(children: [
+              row('Mã đơn', orderCode),
+              row('Số dòng hàng', '$itemCount'),
+              row('Thuế VAT', '${fmt.format(totalVat.round())} đ'),
+              Divider(color: border, height: 14),
+              row('Tổng tiền', '${fmt.format(total.round())} đ', strong: true),
+            ]),
+          ),
+        ],
+      ),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          style: TextButton.styleFrom(
+            foregroundColor: txtSec,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          ),
+          child: const Text('Hủy', style: TextStyle(fontWeight: FontWeight.w600)),
+        ),
+        ElevatedButton.icon(
+          onPressed: () => Navigator.pop(context, true),
+          icon: const Icon(Icons.check_rounded, size: 18),
+          label: const Text('Đồng bộ ngay'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF10B981),
+            foregroundColor: Colors.white,
+            minimumSize: const Size(0, 44),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ThousandsFormatter extends TextInputFormatter {
+  final NumberFormat _fmt = NumberFormat.decimalPattern('vi_VN');
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.isEmpty) {
+      return const TextEditingValue(text: '', selection: TextSelection.collapsed(offset: 0));
+    }
+    final formatted = _fmt.format(int.parse(digits));
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
+
+class _SyncVatRule {
+  static const int standard = 8;
+  static const int drink = 10;
+
+  static const List<String> drinkKeywords = [
+    'coca', 'coke', 'pepsi', 'sprite', 'fanta', '7up', '7 up', 'mirinda',
+    'sting', 'red bull', 'redbull', 'bia', 'beer', 'soda', 'tonic', 'revive',
+    'aquafina', 'lavie', 'dasani', 'number 1', 'olong', 'o long', 'tra xanh',
+    'nuoc ngot', 'nuoc suoi', 'nuoc khoang', 'nuoc ep', 'nuoc dong chai',
+  ];
+
+  static const List<String> standardRateKeywords = [
+    'coca zero', 'coke zero', 'coca cola zero', 'cocacola zero',
+    'coca khong duong', 'coke khong duong', 'zero sugar',
+    'nuoc suoi', 'nuoc khoang', 'nuoc tinh khiet',
+  ];
+
+  static String normalize(String input) {
+    const from = 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
+    const src  = 'àáạảãâầấậẩẫăằắặẳẵ'
+        'èéẹẻẽêềếệểễ'
+        'ìíịỉĩ'
+        'òóọỏõôồốộổỗơờớợởỡ'
+        'ùúụủũưừứựửữ'
+        'ỳýỵỷỹ'
+        'đ';
+    final sb = StringBuffer();
+    for (final ch in input.toLowerCase().split('')) {
+      final i = src.indexOf(ch);
+      sb.write(i >= 0 ? from[i] : ch);
+    }
+    final plain = sb.toString().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    return ' $plain ';
+  }
+
+  static bool _hasAny(String normalized, List<String> keywords) {
+    for (final k in keywords) {
+      if (normalized.contains(k)) return true;
+    }
+    return false;
+  }
+
+  static bool isDrink(String productName) =>
+      _hasAny(normalize(productName), drinkKeywords);
+
+  static bool isStandardRateDrink(String productName) =>
+      _hasAny(normalize(productName), standardRateKeywords);
+
+  static int defaultFor(String productName) {
+    if (!isDrink(productName)) return standard;
+    if (isStandardRateDrink(productName)) return standard;
+    return drink;
   }
 }

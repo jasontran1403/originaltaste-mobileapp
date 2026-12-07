@@ -9,8 +9,10 @@ import 'package:go_router/go_router.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../core/enums/user_role.dart';
 import '../../../data/models/order/order_models.dart';
+import '../../../data/models/pos/pos_shift_model.dart';
 import '../../../data/storage/session_storage.dart';
 import '../../../services/order_service.dart';
+import '../../../services/pos_service.dart';
 import '../../../shared/widgets/order_shared_widgets.dart';
 
 // ════════════════════════════════════════════════════════════════
@@ -101,6 +103,9 @@ class _HistoryShellState extends State<_HistoryShell> {
   String _searchQuery = '';
   Timer? _debounce;
 
+  bool _reopening = false;
+  int  _reloadTick = 0;
+
   @override
   void initState() {
     super.initState();
@@ -174,6 +179,60 @@ class _HistoryShellState extends State<_HistoryShell> {
     return '${_d(f)} – ${_d(t)}/${t.year}';
   }
 
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _reopenTodayShift() async {
+    if (_reopening) return;
+    final now = DateTime.now();
+    final dateStr = '${now.year}-'
+        '${now.month.toString().padLeft(2, '0')}-'
+        '${now.day.toString().padLeft(2, '0')}';
+    setState(() => _reopening = true);
+    try {
+      final shifts = await PosService.instance.getShiftsByDate(dateStr);
+      final closed = shifts.where((s) => s.isClosed).toList()
+        ..sort((a, b) => (b.closeTime ?? 0).compareTo(a.closeTime ?? 0));
+      if (closed.isEmpty) {
+        _snack('Hôm nay không có ca đã đóng để mở lại.');
+        return;
+      }
+      if (shifts.any((s) => s.isOpen)) {
+        _snack('Cửa hàng đang có ca mở. Đóng ca đó trước khi mở lại.');
+        return;
+      }
+      final shift = closed.first;
+      if (!mounted) return;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Mở lại ca'),
+          content: Text(
+              'Mở lại ca #${shift.id} (${shift.staffName}) của hôm nay?\n'
+                  'Số liệu kết ca cũ được giữ lại; tạo đơn xong nhớ đóng ca lại.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Hủy')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Mở lại ca')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      await PosService.instance.reopenShift(shift.id);
+      _snack('Đã mở lại ca #${shift.id}. Tạo đơn xong nhớ đóng ca lại.');
+      if (mounted) setState(() => _reloadTick++);
+    } catch (e) {
+      _snack('Không mở lại được ca: $e');
+    } finally {
+      if (mounted) setState(() => _reopening = false);
+    }
+  }
+
   // Title khi không có toggle
   String get _screenTitle {
     if (widget.isSeller) return 'Lịch sử đơn hàng';
@@ -198,7 +257,7 @@ class _HistoryShellState extends State<_HistoryShell> {
     final listKey = ValueKey(
       '${_mode.name}-$_searchQuery-'
           '${_fromDate.millisecondsSinceEpoch}-'
-          '${_toDate.millisecondsSinceEpoch}',
+          '${_toDate.millisecondsSinceEpoch}-$_reloadTick',
     );
 
     return Scaffold(
@@ -235,6 +294,39 @@ class _HistoryShellState extends State<_HistoryShell> {
                           color:      onBg)),
 
                 const Spacer(),
+
+                // Mở lại ca — chỉ ADMIN (không phải superadmin)
+                if (widget.isAdmin && !widget.isSuperAdmin) ...[
+                  GestureDetector(
+                    onTap: _reopening ? null : _reopenTodayShift,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color:        Colors.orange.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: Colors.orange.withOpacity(0.4)),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        _reopening
+                            ? const SizedBox(
+                            width: 14, height: 14,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.orange))
+                            : const Icon(Icons.lock_open_rounded,
+                            size: 14, color: Colors.orange),
+                        const SizedBox(width: 6),
+                        const Text('Mở lại ca',
+                            style: TextStyle(
+                                fontSize:   13,
+                                fontWeight: FontWeight.w600,
+                                color:      Colors.orange)),
+                      ]),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
 
                 // Date range button
                 GestureDetector(
@@ -1076,12 +1168,14 @@ class _PosOrderCard extends StatelessWidget {
     'DINE_IN':     Color(0xFF0D9488),
     'SHOPEE_FOOD': Color(0xFFEE4D2D),
     'GRAB_FOOD':   Color(0xFF00B14F),
+    'XANH_SM':     Color(0xFF00B14F),
   };
   static const _srcLabels = {
     'TAKE_AWAY':   'Take Away',
     'DINE_IN':     'Dine In',
     'SHOPEE_FOOD': 'Shopee',
     'GRAB_FOOD':   'Grab',
+    'XANH_SM':     'Xanh SM',
   };
 
   String _fmtMoney(double v) => v
@@ -1287,12 +1381,14 @@ class _PosOrderDetailSheet extends StatelessWidget {
     'DINE_IN':     Color(0xFF0D9488),
     'SHOPEE_FOOD': Color(0xFFEE4D2D),
     'GRAB_FOOD':   Color(0xFF00B14F),
+    'XANH_SM':     Color(0xFF00B14F),
   };
   static const _srcLabels = {
     'TAKE_AWAY':   'Take Away',
     'DINE_IN':     'Dine In',
     'SHOPEE_FOOD': 'Shopee',
     'GRAB_FOOD':   'Grab',
+    'XANH_SM':     'Xanh SM',
   };
 
   String _fmt(double v) => v
