@@ -246,6 +246,7 @@ class ProductFormNotifier
     extends FamilyNotifier<ProductFormState, MgmtProductModel?> {
   final formKey   = GlobalKey<FormState>();
   final nameCtrl  = TextEditingController();
+  final skuCtrl   = TextEditingController();
   final priceCtrl = TextEditingController();
   final descCtrl  = TextEditingController();
 
@@ -267,6 +268,7 @@ class ProductFormNotifier
   ProductFormState build(MgmtProductModel? arg) {
     ref.onDispose(() {
       nameCtrl.dispose();
+      skuCtrl.dispose();
       priceCtrl.dispose();
       descCtrl.dispose();
       _detachAllListeners();
@@ -276,6 +278,7 @@ class ProductFormNotifier
 
     if (arg != null) {
       nameCtrl.text  = arg.name;
+      skuCtrl.text   = arg.sku;
       priceCtrl.text = arg.price.toStringAsFixed(0);
       descCtrl.text  = arg.description ?? '';
 
@@ -509,6 +512,7 @@ class ProductFormNotifier
     state = state.copyWith(isSaving: true, clearError: true);
 
     final name        = nameCtrl.text.trim();
+    final sku         = skuCtrl.text.trim();
     final price       = double.tryParse(
         priceCtrl.text.replaceAll(',', '').replaceAll('.', '').trim()) ?? 0;
     final desc        = descCtrl.text.trim();
@@ -518,6 +522,7 @@ class ProductFormNotifier
     final res = arg == null
         ? await SellerService.instance.createProduct(
       name:         name,
+      sku:          sku,
       basePrice:    price,
       unit:         state.unit,
       imageUrl:     state.imageUrl,
@@ -532,6 +537,7 @@ class ProductFormNotifier
         : await SellerService.instance.updateProduct(
       id:           arg!.id,
       name:         name,
+      sku:          sku,
       basePrice:    price,
       unit:         state.unit,
       imageUrl:     state.imageUrl,
@@ -555,6 +561,7 @@ class ProductFormNotifier
 
   void _reset() {
     nameCtrl.clear();
+    skuCtrl.clear();
     priceCtrl.clear();
     descCtrl.clear();
     _detachAllListeners();

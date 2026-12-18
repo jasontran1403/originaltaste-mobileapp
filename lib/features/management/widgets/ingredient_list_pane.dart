@@ -369,6 +369,10 @@ class _IngredientCard extends ConsumerWidget {
                     style: TextStyle(
                         fontSize: 14, fontWeight: FontWeight.w700, color: onBg),
                     maxLines: 1, overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 2),
+                Text('SKU: ${item.sku.trim().isEmpty ? '—' : item.sku}',
+                    style: TextStyle(fontSize: 11, color: secondary),
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 3),
                 Row(children: [
                   if (item.importDate != null) ...[

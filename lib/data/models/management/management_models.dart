@@ -7,6 +7,7 @@
 class IngredientModel {
   final int id;
   final String name;
+  final String sku;
   final String unit;
   final double stockQuantity;
   final int? importDate;
@@ -15,6 +16,7 @@ class IngredientModel {
   const IngredientModel({
     required this.id,
     required this.name,
+    this.sku = '',
     required this.unit,
     required this.stockQuantity,
     this.importDate,
@@ -25,6 +27,7 @@ class IngredientModel {
       IngredientModel(
         id:            json['id'] ?? 0,
         name:          json['name'] ?? '',
+        sku:           json['sku'] ?? '',
         unit:          json['unit'] ?? '',
         stockQuantity: (json['stockQuantity'] ?? 0).toDouble(),
         importDate:    json['importDate'],
@@ -34,6 +37,7 @@ class IngredientModel {
   Map<String, dynamic> toJson() => {
     'id':            id,
     'name':          name,
+    'sku':           sku,
     'unit':          unit,
     'stockQuantity': stockQuantity,
     if (importDate != null) 'importDate': importDate,
@@ -41,12 +45,13 @@ class IngredientModel {
   };
 
   IngredientModel copyWith({
-    int? id, String? name, String? unit,
+    int? id, String? name, String? sku, String? unit,
     double? stockQuantity, int? importDate, int? expiryDate,
   }) =>
       IngredientModel(
         id:            id ?? this.id,
         name:          name ?? this.name,
+        sku:           sku ?? this.sku,
         unit:          unit ?? this.unit,
         stockQuantity: stockQuantity ?? this.stockQuantity,
         importDate:    importDate ?? this.importDate,
@@ -261,6 +266,7 @@ class MgmtCategoryModel {
 class MgmtProductModel {
   final int id;
   final String name;
+  final String sku;
   final double price;
   final String? unit;                              // đơn vị tính của sản phẩm
   final String? imageUrl;
@@ -277,6 +283,7 @@ class MgmtProductModel {
   const MgmtProductModel({
     required this.id,
     required this.name,
+    this.sku = '',
     required this.price,
     this.unit,
     this.imageUrl,
@@ -299,6 +306,7 @@ class MgmtProductModel {
     return MgmtProductModel(
       id:           json['id'] ?? 0,
       name:         json['name'] ?? '',
+      sku:          json['sku'] ?? '',
       price:        double.tryParse(
           (json['basePrice'] ?? json['defaultPrice'] ?? json['price'])
               ?.toString() ?? '0') ?? 0,
@@ -358,6 +366,7 @@ class MgmtProductModel {
   MgmtProductModel copyWith({
     int? id,
     String? name,
+    String? sku,
     double? price,
     String? unit,
     String? imageUrl,
@@ -372,6 +381,7 @@ class MgmtProductModel {
       MgmtProductModel(
         id:                 id                 ?? this.id,
         name:               name               ?? this.name,
+        sku:                sku                ?? this.sku,
         price:              price              ?? this.price,
         unit:               unit               ?? this.unit,
         imageUrl:           imageUrl           ?? this.imageUrl,

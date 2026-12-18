@@ -615,6 +615,33 @@ class _CartTotals extends ConsumerWidget {
             ),
           )),
         const SizedBox(height: 6),
+        // ── Phương thức thanh toán ────────────────────────────────────
+        // Lưu theo đơn; khi phát hành hóa đơn, BE map sang TM/CK gửi
+        // Viettel (CASH→TM, BANK_TRANSFER/CARD/MOMO/VNPAY/ZALOPAY→CK).
+        Container(
+          padding: const EdgeInsets.fromLTRB(10, 2, 6, 2),
+          decoration: BoxDecoration(
+            color: secondary.withOpacity(0.06),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(children: [
+            Icon(Icons.payments_outlined, size: 15, color: secondary),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text('Thanh toán',
+                  style: TextStyle(
+                      fontSize: 12.5, fontWeight: FontWeight.w600, color: onBg)),
+            ),
+            _PaymentMethodPicker(
+              value:   state.paymentMethod,
+              onBg:    onBg,
+              primary: primary,
+              onChanged: (m) =>
+                  ref.read(orderCartProvider.notifier).setPaymentMethod(m),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 6),
         Container(
           padding: const EdgeInsets.fromLTRB(10, 2, 6, 2),
           decoration: BoxDecoration(
@@ -1598,6 +1625,95 @@ class _ProductThumb extends StatelessWidget {
       fit: BoxFit.cover,
       placeholder: placeholder,
       errorWidget: placeholder,
+    );
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// PAYMENT METHOD PICKER — popup menu chọn phương thức thanh toán
+// ══════════════════════════════════════════════════════════════════
+//
+// Giá trị gửi lên BE PHẢI khớp với mapPaymentMethodCode() ở
+// SaleOrderEInvoiceService.java (BE map tiếp sang TM/CK cho Viettel):
+//   CASH          → TM  (code 1)
+//   BANK_TRANSFER → CK  (code 2)
+//   CARD          → CK  (code 2)
+//   MOMO          → CK  (code 2)
+//   VNPAY         → CK  (code 2)
+//   ZALOPAY       → CK  (code 2)
+
+class _PaymentMethodPicker extends StatelessWidget {
+  final String value;
+  final Color onBg, primary;
+  final ValueChanged<String> onChanged;
+
+  const _PaymentMethodPicker({
+    required this.value,
+    required this.onBg,
+    required this.primary,
+    required this.onChanged,
+  });
+
+  static const _options = <(String code, String label, IconData icon)>[
+    ('CASH',          'Tiền mặt',      Icons.payments_rounded),
+    ('BANK_TRANSFER', 'Chuyển khoản',  Icons.account_balance_rounded),
+    ('CARD',          'Thẻ',           Icons.credit_card_rounded),
+    ('MOMO',          'MoMo',          Icons.account_balance_wallet_rounded),
+    ('VNPAY',         'VNPay',         Icons.qr_code_2_rounded),
+    ('ZALOPAY',       'ZaloPay',       Icons.account_balance_wallet_outlined),
+  ];
+
+  static ({String label, IconData icon}) _info(String code) {
+    for (final o in _options) {
+      if (o.$1 == code) return (label: o.$2, icon: o.$3);
+    }
+    return (label: code, icon: Icons.payments_rounded);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info = _info(value);
+    return PopupMenuButton<String>(
+      tooltip:     'Phương thức thanh toán',
+      initialValue: value,
+      onSelected:  onChanged,
+      position:    PopupMenuPosition.under,
+      itemBuilder: (_) => _options.map((o) => PopupMenuItem<String>(
+        value: o.$1,
+        child: Row(children: [
+          Icon(o.$3, size: 17,
+              color: o.$1 == value ? primary : onBg.withOpacity(0.7)),
+          const SizedBox(width: 10),
+          Text(o.$2,
+              style: TextStyle(
+                  fontSize:   13,
+                  fontWeight: o.$1 == value ? FontWeight.w700 : FontWeight.w500,
+                  color:      o.$1 == value ? primary : onBg)),
+          if (o.$1 == value) ...[
+            const Spacer(),
+            Icon(Icons.check_rounded, size: 16, color: primary),
+          ],
+        ]),
+      )).toList(),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color:        primary.withOpacity(0.10),
+          borderRadius: BorderRadius.circular(7),
+          border:       Border.all(color: primary.withOpacity(0.25)),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(info.icon, size: 14, color: primary),
+          const SizedBox(width: 6),
+          Text(info.label,
+              style: TextStyle(
+                  fontSize:   12,
+                  fontWeight: FontWeight.w700,
+                  color:      primary)),
+          const SizedBox(width: 4),
+          Icon(Icons.arrow_drop_down_rounded, size: 16, color: primary),
+        ]),
+      ),
     );
   }
 }

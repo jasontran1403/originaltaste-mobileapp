@@ -101,6 +101,7 @@ class SellerService {
 
   Future<ApiResult<IngredientModel>> createIngredient({
     required String name,
+    required String sku,
     required String unit,
     required double stockQuantity,
     int? importDate,
@@ -110,6 +111,7 @@ class SellerService {
       '/api/seller/ingredients',
       body: {
         'name':          name,
+        'sku':           sku,
         'unit':          unit,
         'stockQuantity': stockQuantity,
         if (importDate != null) 'importDate': importDate,
@@ -122,6 +124,7 @@ class SellerService {
   Future<ApiResult<IngredientModel>> updateIngredient({
     required int id,
     required String name,
+    required String sku,
     required String unit,
     required double stockQuantity,
     int? importDate,
@@ -131,6 +134,7 @@ class SellerService {
       '/api/seller/ingredients/$id',
       body: {
         'name':          name,
+        'sku':           sku,
         'unit':          unit,
         'stockQuantity': stockQuantity,
         if (importDate != null) 'importDate': importDate,
@@ -244,6 +248,7 @@ class SellerService {
 
   Future<ApiResult<MgmtProductModel>> createProduct({
     required String name,
+    required String sku,
     required double basePrice,
     String? unit,
     String? imageUrl,
@@ -259,6 +264,7 @@ class SellerService {
       '/api/seller/products',
       body: {
         'name':        name,
+        'sku':         sku,
         'basePrice':   basePrice,
         if (unit         != null) 'unit':         unit,
         if (imageUrl     != null) 'imageUrl':     imageUrl,
@@ -277,6 +283,7 @@ class SellerService {
   Future<ApiResult<MgmtProductModel>> updateProduct({
     required int id,
     required String name,
+    required String sku,
     required double basePrice,
     String? unit,
     String? imageUrl,
@@ -292,6 +299,7 @@ class SellerService {
       '/api/seller/products/$id',
       body: {
         'name':        name,
+        'sku':         sku,
         'basePrice':   basePrice,
         if (unit         != null) 'unit':         unit,
         if (imageUrl     != null) 'imageUrl':     imageUrl,

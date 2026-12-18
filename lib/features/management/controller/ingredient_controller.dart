@@ -98,8 +98,8 @@ class IngredientListNotifier extends Notifier<IngredientListState> {
 }
 
 final ingredientListProvider =
-    NotifierProvider<IngredientListNotifier, IngredientListState>(
-        IngredientListNotifier.new);
+NotifierProvider<IngredientListNotifier, IngredientListState>(
+    IngredientListNotifier.new);
 
 // ══════════════════════════════════════════════════════════════════
 // FORM STATE
@@ -138,6 +138,7 @@ class IngredientFormNotifier
     extends FamilyNotifier<IngredientFormState, IngredientModel?> {
   final formKey      = GlobalKey<FormState>();
   final nameCtrl     = TextEditingController();
+  final skuCtrl      = TextEditingController();
   final unitCtrl     = TextEditingController();
   final stockQtyCtrl = TextEditingController();
 
@@ -145,11 +146,13 @@ class IngredientFormNotifier
   IngredientFormState build(IngredientModel? arg) {
     ref.onDispose(() {
       nameCtrl.dispose();
+      skuCtrl.dispose();
       unitCtrl.dispose();
       stockQtyCtrl.dispose();
     });
     if (arg != null) {
       nameCtrl.text     = arg.name;
+      skuCtrl.text      = arg.sku;
       unitCtrl.text     = arg.unit;
       stockQtyCtrl.text = arg.stockQuantity.toString();
       return IngredientFormState(
@@ -174,18 +177,19 @@ class IngredientFormNotifier
     state = state.copyWith(isSaving: true, clearError: true);
 
     final name  = nameCtrl.text.trim();
+    final sku   = skuCtrl.text.trim();
     final unit  = unitCtrl.text.trim();
     final qty   = double.tryParse(stockQtyCtrl.text) ?? 0;
 
     final res = arg == null
         ? await SellerService.instance.createIngredient(
-            name: name, unit: unit, stockQuantity: qty,
-            importDate: state.importDate?.millisecondsSinceEpoch,
-            expiryDate: state.expiryDate?.millisecondsSinceEpoch)
+        name: name, sku: sku, unit: unit, stockQuantity: qty,
+        importDate: state.importDate?.millisecondsSinceEpoch,
+        expiryDate: state.expiryDate?.millisecondsSinceEpoch)
         : await SellerService.instance.updateIngredient(
-            id: arg!.id, name: name, unit: unit, stockQuantity: qty,
-            importDate: state.importDate?.millisecondsSinceEpoch,
-            expiryDate: state.expiryDate?.millisecondsSinceEpoch);
+        id: arg!.id, name: name, sku: sku, unit: unit, stockQuantity: qty,
+        importDate: state.importDate?.millisecondsSinceEpoch,
+        expiryDate: state.expiryDate?.millisecondsSinceEpoch);
 
     state = state.copyWith(isSaving: false);
     if (res.isSuccess) {
@@ -198,6 +202,7 @@ class IngredientFormNotifier
 
   void _reset() {
     nameCtrl.clear();
+    skuCtrl.clear();
     unitCtrl.text = 'Kg';
     stockQtyCtrl.clear();
     state = state.copyWith(clearImport: true, clearExpiry: true);
@@ -205,5 +210,5 @@ class IngredientFormNotifier
 }
 
 final ingredientFormProvider =
-    NotifierProviderFamily<IngredientFormNotifier, IngredientFormState,
-        IngredientModel?>(IngredientFormNotifier.new);
+NotifierProviderFamily<IngredientFormNotifier, IngredientFormState,
+    IngredientModel?>(IngredientFormNotifier.new);

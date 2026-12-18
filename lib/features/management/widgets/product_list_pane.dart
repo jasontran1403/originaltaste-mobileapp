@@ -273,6 +273,10 @@ class _ProductCard extends ConsumerWidget {
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
                         color: primary)),
+                const SizedBox(height: 3),
+                Text('SKU: ${item.sku.trim().isEmpty ? '—' : item.sku}',
+                    style: TextStyle(fontSize: 11, color: secondary),
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 4),
                 Row(children: [
                   if (item.categoryName != null) ...[

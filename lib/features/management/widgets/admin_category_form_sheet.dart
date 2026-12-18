@@ -9,6 +9,7 @@ import 'package:originaltaste/services/admin_service.dart';
 import 'package:originaltaste/data/models/pos/pos_product_model.dart';
 
 import '../../pos/widgets/_pos_form_helpers.dart';
+import '../../../shared/widgets/form_toast.dart';
 
 class AdminCategoryFormSheet extends StatefulWidget {
   final PosCategoryModel? category;
@@ -73,7 +74,10 @@ class _AdminCategoryFormSheetState
   }
 
   Future<void> _save() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      PosFormHelpers.showError(context, firstFormError(_formKey) ?? kRequiredFieldsMessage);
+      return;
+    }
     if (!_hasImage) {
       setState(() => _showImageError = true);
       return;

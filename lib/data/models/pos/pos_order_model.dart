@@ -119,6 +119,20 @@ class PosOrderModel {
   /// Server trả về trong field "invoiceToken".
   final String? invoiceToken;
 
+  // ── Hóa đơn điện tử — nguồn dữ liệu cho nút "Sync HĐ" trên lịch sử ca ──
+  //   eInvoiceNo != null                        → "HĐ <số>" (xám, disabled)
+  //   eInvoiceStatus ∈ {QUEUED,ISSUING,DRAFT}   → "Đang phát hành" (vàng, disabled)
+  //   eInvoiceStatus == 'ERROR'                 → "Phát hành lỗi — thử lại" (đỏ, clickable)
+  //   còn lại                                   → "Sync HĐ" (tím, clickable → mở modal)
+  //
+  // Đơn nguồn của store 6 nhận trạng thái này từ BE qua propagation:
+  // user bấm Sync → PosService set source.eInvoiceStatus=QUEUED → copy chạy
+  // auto-issue → PosInvoiceAutoIssueService propagate copy.eInvoiceNo ngược
+  // về source (xem propagateInvoiceToSource).
+  final String? eInvoiceNo;
+  final String? eInvoiceStatus;
+  final int?    eInvoiceIssuedDate;
+
   const PosOrderModel({
     required this.id,
     required this.orderCode,
@@ -143,7 +157,10 @@ class PosOrderModel {
     this.eVoucherCode,
     this.eVoucherDiscountAmount = 0.0,
     this.appOrderCode,
-    this.invoiceToken,          // ← THÊM
+    this.invoiceToken,
+    this.eInvoiceNo,
+    this.eInvoiceStatus,
+    this.eInvoiceIssuedDate,
   });
 
   bool get isAppOrder =>
@@ -183,7 +200,31 @@ class PosOrderModel {
       eVoucherDiscountAmount:
       (j['evoucherDiscountAmount'] as num?)?.toDouble() ?? 0.0,
       appOrderCode: j['appOrderCode'] as String?,
-      invoiceToken: j['invoiceToken'] as String?,   // ← THÊM
+      invoiceToken: j['invoiceToken'] as String?,
+      eInvoiceNo: (j['eInvoiceNo'] is String && (j['eInvoiceNo'] as String).isNotEmpty)
+          ? j['eInvoiceNo'] as String : null,
+      eInvoiceStatus: (j['eInvoiceStatus'] is String && (j['eInvoiceStatus'] as String).isNotEmpty)
+          ? j['eInvoiceStatus'] as String : null,
+      eInvoiceIssuedDate: j['eInvoiceIssuedDate'] is int
+          ? j['eInvoiceIssuedDate'] as int
+          : int.tryParse(j['eInvoiceIssuedDate']?.toString() ?? ''),
     );
   }
+
+  /// Trạng thái cho nút Sync HĐ / HĐ <số> trên lịch sử ca POS (store 6).
+  PosSyncButtonState get syncButtonState {
+    if (eInvoiceNo != null && eInvoiceNo!.isNotEmpty) {
+      return PosSyncButtonState.issued;
+    }
+    const pending = {'QUEUED', 'ISSUING', 'DRAFT'};
+    if (eInvoiceStatus != null && pending.contains(eInvoiceStatus)) {
+      return PosSyncButtonState.pending;
+    }
+    if (eInvoiceStatus == 'ERROR') {
+      return PosSyncButtonState.error;
+    }
+    return PosSyncButtonState.idle;
+  }
 }
+
+enum PosSyncButtonState { idle, pending, issued, error }

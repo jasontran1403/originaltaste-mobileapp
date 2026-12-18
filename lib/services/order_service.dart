@@ -276,4 +276,42 @@ class OrderService {
       fromData: (d) => d is List ? d : [],
     );
   }
+
+  Future<ApiResult<Map<String, dynamic>>> issueSaleEInvoice(int orderId) async {
+    return await DioClient.instance.post<Map<String, dynamic>>(
+      '/api/seller/einvoice/issue/$orderId',
+      fromData: (d) => d is Map<String, dynamic> ? d : <String, dynamic>{},
+    );
+  }
+
+  /// Tải PDF hóa đơn điện tử Viettel đã phát hành của đơn sỉ/lẻ.
+  /// Dùng cho nút "Xem hóa đơn — <số hóa đơn>" ở lịch sử đơn.
+  Future<void> viewSaleEInvoicePdf(int orderId, BuildContext context) async {
+    try {
+      final token = await SessionStorage.getAccessToken();
+      final dio = Dio(BaseOptions(
+        baseUrl:        ApiConstants.baseUrl,
+        responseType:   ResponseType.bytes,
+        receiveTimeout: const Duration(seconds: 60),
+        connectTimeout: const Duration(seconds: 15),
+        headers: {
+          if (token != null) 'Authorization': 'Bearer $token',
+        },
+      ));
+      final response = await dio.get('/api/seller/einvoice/$orderId/pdf');
+      if (response.statusCode == 200 && response.data != null) {
+        await saveFile(
+          response:     response,
+          context:      context,
+          fallbackName: 'einvoice_$orderId',
+        );
+      } else if (response.statusCode == 404) {
+        throw Exception('Hóa đơn chưa có số — có thể mới là nháp.');
+      } else {
+        throw Exception('Lỗi server: ${response.statusCode}');
+      }
+    } catch (e) {
+      rethrow;
+    }
+  }
 }

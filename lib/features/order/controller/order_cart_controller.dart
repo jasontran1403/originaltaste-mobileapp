@@ -82,7 +82,7 @@ class OrderCartState {
     this.sortMode        = 'name_asc',
     this.paymentMethod   = 'CASH',
     this.orderNotes      = '',
-    this.issueInvoice    = true,
+    this.issueInvoice    = false,
     this.animSubtotal    = 0,
     this.animDiscount    = 0,
     this.animVat         = 0,
@@ -312,7 +312,7 @@ class OrderCartNotifier extends Notifier<OrderCartState> {
 
   void clearCart() {
     for (final item in state.cartItems) item.dispose();
-    state = state.copyWith(cartItems: []);
+    state = state.copyWith(cartItems: [], issueInvoice: false);
     _snapAndNotify();
   }
 
@@ -401,6 +401,12 @@ class OrderCartNotifier extends Notifier<OrderCartState> {
 
   void setIssueInvoice(bool v) =>
       state = state.copyWith(issueInvoice: v);
+
+  /// Phương thức thanh toán của đơn — được gắn theo đơn khi tạo và
+  /// được chuyển lên Viettel khi phát hành hóa đơn (map sang TM/CK).
+  /// Giá trị hợp lệ: CASH, BANK_TRANSFER, CARD, MOMO, VNPAY, ZALOPAY.
+  void setPaymentMethod(String method) =>
+      state = state.copyWith(paymentMethod: method);
 
   // ── Filter / Sort ──────────────────────────────────────────────
   void onSearch(String q) {

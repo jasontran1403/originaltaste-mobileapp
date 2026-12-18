@@ -415,6 +415,14 @@ class OrderModel {
   final int? createdAt;
   final List<OrderItemModel> items;
 
+  // ── Hóa đơn điện tử (eInvoice) — dùng để render nút Phát hành hóa đơn ──
+  //   eInvoiceNo != null → "Số hóa đơn <eInvoiceNo>" (disabled)
+  //   eInvoiceStatus ∈ {QUEUED, ISSUING, DRAFT} → "Đang chờ phát hành" (disabled)
+  //   còn lại → "Phát hành hóa đơn" (clickable)
+  final String? eInvoiceNo;
+  final String? eInvoiceStatus;
+  final int?    eInvoiceIssuedDate;
+
   const OrderModel({
     required this.id,
     required this.orderCode,
@@ -431,6 +439,9 @@ class OrderModel {
     this.notes,
     this.createdAt,
     required this.items,
+    this.eInvoiceNo,
+    this.eInvoiceStatus,
+    this.eInvoiceIssuedDate,
   });
 
   factory OrderModel.fromJson(Map<String, dynamic> json) => OrderModel(
@@ -448,11 +459,39 @@ class OrderModel {
     paymentMethod:   json['paymentMethod'],
     notes:           json['notes'],
     createdAt:       json['createdAt'],
+    eInvoiceNo:         (json['eInvoiceNo'] is String && (json['eInvoiceNo'] as String).isNotEmpty)
+        ? json['eInvoiceNo'] as String : null,
+    eInvoiceStatus:     (json['eInvoiceStatus'] is String && (json['eInvoiceStatus'] as String).isNotEmpty)
+        ? json['eInvoiceStatus'] as String : null,
+    eInvoiceIssuedDate: json['eInvoiceIssuedDate'] is int
+        ? json['eInvoiceIssuedDate'] as int
+        : int.tryParse(json['eInvoiceIssuedDate']?.toString() ?? ''),
     items: (json['items'] as List<dynamic>? ?? [])
         .map((e) => OrderItemModel.fromJson(e))
         .toList(),
   );
+
+  /// Trạng thái phát hành hóa đơn — dùng cho FE render nút.
+  ///   issued  : có `eInvoiceNo` → "Đã phát hành — Số HĐ <mã>"
+  ///   pending : QUEUED / ISSUING / DRAFT — worker đang xử lý, pull-to-refresh
+  ///   error   : ERROR — worker đã chạy nhưng lỗi, cho phép bấm lại
+  ///   idle    : chưa bấm phát hành bao giờ (status = null)
+  EInvoiceButtonState get eInvoiceButtonState {
+    if (eInvoiceNo != null && eInvoiceNo!.isNotEmpty) {
+      return EInvoiceButtonState.issued;
+    }
+    const pending = {'QUEUED', 'ISSUING', 'DRAFT'};
+    if (eInvoiceStatus != null && pending.contains(eInvoiceStatus)) {
+      return EInvoiceButtonState.pending;
+    }
+    if (eInvoiceStatus == 'ERROR') {
+      return EInvoiceButtonState.error;
+    }
+    return EInvoiceButtonState.idle;
+  }
 }
+
+enum EInvoiceButtonState { idle, pending, issued, error }
 
 // ══════════════════════════════════════════════════════════════════
 // REQUEST MODELS

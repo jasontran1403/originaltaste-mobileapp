@@ -15,6 +15,7 @@ import '../../../data/models/pos/pos_draft_models.dart';
 import '../../../services/admin_service.dart';
 import '_pos_form_helpers.dart';
 import 'pos_variant_picker_sheet.dart';
+import 'package:originaltaste/shared/widgets/form_toast.dart';
 
 class PosProductFormSheet extends StatefulWidget {
   /// null = create mode
@@ -63,6 +64,7 @@ class PosProductFormSheet extends StatefulWidget {
 class _PosProductFormSheetState extends State<PosProductFormSheet> {
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
+  final _skuCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _priceCtrl = TextEditingController();
 
@@ -90,6 +92,9 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
   final _shopeePriceCtrl = TextEditingController();
   final _grabPriceCtrl = TextEditingController();
   final _xanhSmPriceCtrl = TextEditingController();
+  final _shopeeNameCtrl = TextEditingController();
+  final _grabNameCtrl = TextEditingController();
+  final _xanhSmNameCtrl = TextEditingController();
 
   // Variant groups & Addon groups — dùng class từ draft models
   final List<VariantGroupDraft> _variantGroups = [];
@@ -104,6 +109,7 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
     if (_isEdit) {
       final p = widget.product!;
       _nameCtrl.text = p.name;
+      _skuCtrl.text = p.sku;
       _priceCtrl.text = p.basePrice.toStringAsFixed(0);
       _existingImageUrl = p.imageUrl;
       _vat = (p.vatPercent ?? 0).toDouble();
@@ -119,6 +125,9 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
           p.activeMenuFor('GRAB_FOOD')?.price.toStringAsFixed(0) ?? '';
       _xanhSmPriceCtrl.text =
           p.activeMenuFor('XANH_SM')?.price.toStringAsFixed(0) ?? '';
+      _shopeeNameCtrl.text = p.shopeeFoodName ?? '';
+      _grabNameCtrl.text   = p.grabFoodName ?? '';
+      _xanhSmNameCtrl.text = p.xanhSmName ?? '';
 
       // Load variants & addons
       for (final v in p.variants.where((v) => !v.isAddonGroup)) {
@@ -136,11 +145,15 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
   @override
   void dispose() {
     _nameCtrl.dispose();
+    _skuCtrl.dispose();
     _descCtrl.dispose();
     _priceCtrl.dispose();
     _shopeePriceCtrl.dispose();
     _grabPriceCtrl.dispose();
     _xanhSmPriceCtrl.dispose();
+    _shopeeNameCtrl.dispose();
+    _grabNameCtrl.dispose();
+    _xanhSmNameCtrl.dispose();
     super.dispose();
   }
 
@@ -151,7 +164,10 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
 
   // Sửa _save() trong _PosProductFormSheetState
   Future<void> _save() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      PosFormHelpers.showError(context, firstFormError(_formKey) ?? kRequiredFieldsMessage);
+      return;
+    }
     if (_selCat == null) {
       PosFormHelpers.showError(context, 'Vui lòng chọn danh mục');
       return;
@@ -166,6 +182,7 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
 
       final body = <String, dynamic>{
         'name':        _nameCtrl.text.trim(),
+        'sku':         _skuCtrl.text.trim(),
         'description': _descCtrl.text.trim(),
         'basePrice':   double.tryParse(_priceCtrl.text) ?? 0,
         'vatPercent':  _vat,
@@ -175,10 +192,16 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
         'isXanhSm':     _sellXanhSm,
         if (_sellShopee)
           'shopeePrice': double.tryParse(_shopeePriceCtrl.text) ?? 0,
+        if (_sellShopee)
+          'shopeeName': _shopeeNameCtrl.text.trim(),
         if (_sellGrab)
           'grabPrice': double.tryParse(_grabPriceCtrl.text) ?? 0,
+        if (_sellGrab)
+          'grabName': _grabNameCtrl.text.trim(),
         if (_sellXanhSm)
           'xanhSmPrice': double.tryParse(_xanhSmPriceCtrl.text) ?? 0,
+        if (_sellXanhSm)
+          'xanhSmName': _xanhSmNameCtrl.text.trim(),
         if (imageUrl != null) 'imageUrl': imageUrl,
       };
 
@@ -295,6 +318,16 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
                 ),
                 const SizedBox(height: 14),
 
+                // ── Mã sản phẩm (SKU) ─────────────────────────────
+                PosFormField(
+                  controller: _skuCtrl,
+                  isDark: isDark,
+                  label: 'Mã sản phẩm (SKU) *',
+                  hint: 'VD: SP-001',
+                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Vui lòng nhập mã sản phẩm' : null,
+                ),
+                const SizedBox(height: 14),
+
                 // ── Mô tả ─────────────────────────────────────────
                 PosFormField(
                   controller: _descCtrl,
@@ -348,6 +381,9 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
                   shopeePriceCtrl: _shopeePriceCtrl,
                   grabPriceCtrl: _grabPriceCtrl,
                   xanhSmPriceCtrl: _xanhSmPriceCtrl,
+                  shopeeNameCtrl: _shopeeNameCtrl,
+                  grabNameCtrl: _grabNameCtrl,
+                  xanhSmNameCtrl: _xanhSmNameCtrl,
                   onShopeeChanged: (v) => setState(() => _sellShopee = v),
                   onGrabChanged: (v) => setState(() => _sellGrab = v),
                   onXanhSmChanged: (v) => setState(() => _sellXanhSm = v),
@@ -553,6 +589,7 @@ class _CategoryDropdown extends StatelessWidget {
 class _AppSalesSection extends StatelessWidget {
   final bool isDark, sellShopee, sellGrab, sellXanhSm;
   final TextEditingController shopeePriceCtrl, grabPriceCtrl, xanhSmPriceCtrl;
+  final TextEditingController shopeeNameCtrl, grabNameCtrl, xanhSmNameCtrl;
   final ValueChanged<bool> onShopeeChanged, onGrabChanged, onXanhSmChanged;
 
   const _AppSalesSection({
@@ -563,6 +600,9 @@ class _AppSalesSection extends StatelessWidget {
     required this.shopeePriceCtrl,
     required this.grabPriceCtrl,
     required this.xanhSmPriceCtrl,
+    required this.shopeeNameCtrl,
+    required this.grabNameCtrl,
+    required this.xanhSmNameCtrl,
     required this.onShopeeChanged,
     required this.onGrabChanged,
     required this.onXanhSmChanged,
@@ -599,6 +639,8 @@ class _AppSalesSection extends StatelessWidget {
           onChanged: onShopeeChanged,
           priceCtrl: sellShopee ? shopeePriceCtrl : null,
           priceLabel: 'Giá ShopeeFood *',
+          nameCtrl: sellShopee ? shopeeNameCtrl : null,
+          nameLabel: 'Tên trên ShopeeFood *',
         ),
         const SizedBox(height: 10),
 
@@ -612,6 +654,8 @@ class _AppSalesSection extends StatelessWidget {
           onChanged: onGrabChanged,
           priceCtrl: sellGrab ? grabPriceCtrl : null,
           priceLabel: 'Giá GrabFood *',
+          nameCtrl: sellGrab ? grabNameCtrl : null,
+          nameLabel: 'Tên trên GrabFood *',
         ),
         const SizedBox(height: 10),
 
@@ -625,6 +669,8 @@ class _AppSalesSection extends StatelessWidget {
           onChanged: onXanhSmChanged,
           priceCtrl: sellXanhSm ? xanhSmPriceCtrl : null,
           priceLabel: 'Giá Xanh SM *',
+          nameCtrl: sellXanhSm ? xanhSmNameCtrl : null,
+          nameLabel: 'Tên trên Xanh SM *',
         ),
       ],
     );
@@ -638,6 +684,8 @@ class _AppToggleCard extends StatelessWidget {
   final String title, subtitle;
   final TextEditingController? priceCtrl;
   final String priceLabel;
+  final TextEditingController? nameCtrl;
+  final String? nameLabel;
   final ValueChanged<bool> onChanged;
 
   const _AppToggleCard({
@@ -650,6 +698,8 @@ class _AppToggleCard extends StatelessWidget {
     required this.priceLabel,
     required this.onChanged,
     this.priceCtrl,
+    this.nameCtrl,
+    this.nameLabel,
   });
 
   @override
@@ -705,6 +755,17 @@ class _AppToggleCard extends StatelessWidget {
               ),
             ],
           ),
+          if (nameCtrl != null) ...[
+            const SizedBox(height: 12),
+            PosFormField(
+              controller: nameCtrl!,
+              label: nameLabel ?? 'Tên trên app *',
+              hint: 'Tên món hiển thị trên app',
+              isDark: isDark,
+              validator: (v) =>
+              (v == null || v.trim().isEmpty) ? 'Vui lòng nhập tên trên app' : null,
+            ),
+          ],
           if (priceCtrl != null) ...[
             const SizedBox(height: 12),
             PosFormField(

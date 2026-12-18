@@ -292,28 +292,28 @@ class _ProductTabState extends State<_ProductTab> {
           onRefresh: _loadCats, color: cs.primary,
           child: _search.isEmpty
               ? ReorderableListView.builder(
-                  padding: EdgeInsets.fromLTRB(16, 8, 16, bottom + 20),
-                  itemCount: _filtered.length,
-                  onReorder: _onReorderProducts,
-                  itemBuilder: (_, i) {
-                    final p = _filtered[i];
-                    return _ProductCard(key: ValueKey(p.id),
-                        product: p, isDark: isDark,
-                        onTap: () => _openDetail(p),
-                        onDelete: () => _deleteProduct(p));
-                  },
-                )
+            padding: EdgeInsets.fromLTRB(16, 8, 16, bottom + 20),
+            itemCount: _filtered.length,
+            onReorder: _onReorderProducts,
+            itemBuilder: (_, i) {
+              final p = _filtered[i];
+              return _ProductCard(key: ValueKey(p.id),
+                  product: p, isDark: isDark,
+                  onTap: () => _openDetail(p),
+                  onDelete: () => _deleteProduct(p));
+            },
+          )
               : ListView.builder(
-                  padding: EdgeInsets.fromLTRB(16, 8, 16, bottom + 20),
-                  itemCount: _filtered.length,
-                  itemBuilder: (_, i) {
-                    final p = _filtered[i];
-                    return _ProductCard(key: ValueKey(p.id),
-                        product: p, isDark: isDark,
-                        onTap: () => _openDetail(p),
-                        onDelete: () => _deleteProduct(p));
-                  },
-                ),
+            padding: EdgeInsets.fromLTRB(16, 8, 16, bottom + 20),
+            itemCount: _filtered.length,
+            itemBuilder: (_, i) {
+              final p = _filtered[i];
+              return _ProductCard(key: ValueKey(p.id),
+                  product: p, isDark: isDark,
+                  onTap: () => _openDetail(p),
+                  onDelete: () => _deleteProduct(p));
+            },
+          ),
         ),
       ),
     ]);
@@ -449,6 +449,10 @@ class _ProductCard extends StatelessWidget {
                 const SizedBox(height: 3),
                 Text('${_fmt(product.basePrice)}đ', style: TextStyle(
                     fontSize: 13, fontWeight: FontWeight.w700, color: cs.primary)),
+                const SizedBox(height: 3),
+                Text('SKU: ${product.sku.trim().isEmpty ? '—' : product.sku}',
+                    style: TextStyle(fontSize: 11, color: _txtSec(isDark)),
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
                 if (product.variants.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text('${product.variants.length} nhóm biến thể',
@@ -690,27 +694,27 @@ class _IngredientTabState extends State<_IngredientTab> {
               padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
               child: _reorderEnabled
                   ? ReorderableListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      buildDefaultDragHandles: true,
-                      itemCount: items.length,
-                      onReorder: (o, n) => _reorder(type, o, n),
-                      itemBuilder: (_, idx) {
-                        final i = items[idx];
-                        return _IngCard(
-                          key: ValueKey('ing_${i['id'] ?? i.hashCode}'),
-                          ing: i, isDark: isDark, fmtQty: _fmtQty,
-                          onEdit: () => _openEdit(i),
-                          onDelete: () => _deleteIngredient(i),
-                        );
-                      },
-                    )
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                buildDefaultDragHandles: true,
+                itemCount: items.length,
+                onReorder: (o, n) => _reorder(type, o, n),
+                itemBuilder: (_, idx) {
+                  final i = items[idx];
+                  return _IngCard(
+                    key: ValueKey('ing_${i['id'] ?? i.hashCode}'),
+                    ing: i, isDark: isDark, fmtQty: _fmtQty,
+                    onEdit: () => _openEdit(i),
+                    onDelete: () => _deleteIngredient(i),
+                  );
+                },
+              )
                   : Column(children: items.map((i) => _IngCard(
-                      key: ValueKey('ing_${i['id'] ?? i.hashCode}'),
-                      ing: i, isDark: isDark, fmtQty: _fmtQty,
-                      onEdit: () => _openEdit(i),
-                      onDelete: () => _deleteIngredient(i),
-                    )).toList()),
+                key: ValueKey('ing_${i['id'] ?? i.hashCode}'),
+                ing: i, isDark: isDark, fmtQty: _fmtQty,
+                onEdit: () => _openEdit(i),
+                onDelete: () => _deleteIngredient(i),
+              )).toList()),
             ),
         ]),
       );
@@ -811,6 +815,10 @@ class _IngCard extends StatelessWidget {
                     fontSize: 10, color: cs.error, fontWeight: FontWeight.w700)),
               ),
             ]),
+            const SizedBox(height: 2),
+            Text('SKU: ${(ing['sku'] as String? ?? '').trim().isEmpty ? '—' : ing['sku']}',
+                style: TextStyle(fontSize: 11, color: _txtSec(isDark)),
+                maxLines: 1, overflow: TextOverflow.ellipsis),
             const SizedBox(height: 3),
             Text('Tồn: ${fmtQty(stock)} ${ing['unit'] as String? ?? 'đơn vị'}',
                 style: TextStyle(fontSize: 11,

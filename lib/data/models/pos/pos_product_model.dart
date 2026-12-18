@@ -214,6 +214,7 @@ class PosVariantModel {
 class PosProductModel {
   final int     id;
   final String  name;
+  final String  sku;
   final String? description;
   final String? imageUrl;
   final bool    isActive;
@@ -229,11 +230,15 @@ class PosProductModel {
   final bool    isShopeeFood;
   final bool    isGrabFood;
   final bool    isXanhSm;
+  final String? shopeeFoodName;
+  final String? grabFoodName;
+  final String? xanhSmName;
   final List<AppMenuModel> appMenus;
 
   const PosProductModel({
     required this.id,
     required this.name,
+    this.sku = '',
     this.description,
     this.imageUrl,
     required this.isActive,
@@ -249,12 +254,16 @@ class PosProductModel {
     this.isShopeeFood = false,
     this.isGrabFood   = false,
     this.isXanhSm     = false,
+    this.shopeeFoodName,
+    this.grabFoodName,
+    this.xanhSmName,
     this.appMenus = const [],
   });
 
   factory PosProductModel.fromJson(Map<String, dynamic> j) => PosProductModel(
     id:           j['id'] as int,
     name:         j['name'] as String,
+    sku:          j['sku'] as String? ?? '',
     description:  j['description'] as String?,
     imageUrl:     j['imageUrl'] as String?,
     isActive:     j['isActive'] as bool? ?? true,
@@ -274,6 +283,9 @@ class PosProductModel {
     isShopeeFood: j['isShopeeFood'] as bool? ?? false,
     isGrabFood:   j['isGrabFood'] as bool? ?? false,
     isXanhSm:     j['isXanhSm'] as bool? ?? false,
+    shopeeFoodName: j['shopeeFoodName'] as String?,
+    grabFoodName:   j['grabFoodName'] as String?,
+    xanhSmName:     j['xanhSmName'] as String?,
     appMenus: (j['appMenus'] as List<dynamic>? ?? [])
         .map((e) => AppMenuModel.fromJson(e as Map<String, dynamic>))
         .toList(),
@@ -282,12 +294,12 @@ class PosProductModel {
   /// Món có được bật bán trên [platform] không.
   /// [platform] = null (bán tại quán) → luôn true.
   bool sellsOn(String? platform) => switch (platform) {
-        null          => true,
-        'SHOPEE_FOOD' => isShopeeFood,
-        'GRAB_FOOD'   => isGrabFood,
-        'XANH_SM'     => isXanhSm,
-        _             => true,
-      };
+    null          => true,
+    'SHOPEE_FOOD' => isShopeeFood,
+    'GRAB_FOOD'   => isGrabFood,
+    'XANH_SM'     => isXanhSm,
+    _             => true,
+  };
 
   /// Dòng app menu đang hoạt động của [platform], null nếu món không bán ở đó.
   AppMenuModel? activeMenuFor(String? platform) {

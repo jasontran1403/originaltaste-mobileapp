@@ -432,10 +432,11 @@ class MgmtTextField extends StatelessWidget {
             borderSide: BorderSide(color: primary, width: 1.5)),
         errorBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(color: AppColors.error)),
+            borderSide: BorderSide(color: border)),
         focusedErrorBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(color: AppColors.error, width: 1.5)),
+            borderSide: BorderSide(color: primary, width: 1.5)),
+        errorStyle: const TextStyle(height: 0, fontSize: 0, color: Colors.transparent),
       ),
     );
   }

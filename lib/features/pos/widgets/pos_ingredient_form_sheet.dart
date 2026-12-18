@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:originaltaste/services/pos_service.dart';
 import '../../../services/admin_service.dart';
 import '_pos_form_helpers.dart';
+import 'package:originaltaste/shared/widgets/form_toast.dart';
 
 class PosIngredientFormSheet extends StatefulWidget {
   final Map<String, dynamic>? ingredient;
@@ -30,6 +31,7 @@ class PosIngredientFormSheet extends StatefulWidget {
 class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
   final _formKey        = GlobalKey<FormState>();
   final _nameCtrl       = TextEditingController();
+  final _skuCtrl        = TextEditingController();
   final _perPackCtrl    = TextEditingController();
   final _addonPriceCtrl = TextEditingController();
 
@@ -64,6 +66,7 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
     if (_isEdit) {
       final ing = widget.ingredient!;
       _nameCtrl.text       = ing['name'] as String? ?? '';
+      _skuCtrl.text        = ing['sku'] as String? ?? '';
       _unitCtrl.text       = ing['unit'] as String? ?? 'Cái';   // ← đọc unit
       final _upp = (ing['unitPerPack'] as num?) ?? 1;
       _perPackCtrl.text = _upp == _upp.toInt() ? '${_upp.toInt()}' : '$_upp';
@@ -86,6 +89,7 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
   @override
   void dispose() {
     _nameCtrl.dispose();
+    _skuCtrl.dispose();
     _unitCtrl.dispose();
     _perPackCtrl.dispose();
     _addonPriceCtrl.dispose();
@@ -97,11 +101,15 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
 
   // Sửa _save() trong _PosIngredientFormSheetState
   Future<void> _save() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      PosFormHelpers.showError(context, firstFormError(_formKey) ?? kRequiredFieldsMessage);
+      return;
+    }
     setState(() => _saving = true);
     try {
       final body = <String, dynamic>{
         'name':           _nameCtrl.text.trim(),
+        'sku':            _skuCtrl.text.trim(),
         'unit':           _unitCtrl.text.trim().isEmpty
             ? 'Sản phẩm' : _unitCtrl.text.trim(),
         'unitPerPack':    double.tryParse(_perPackCtrl.text.replaceAll(',', '.')) ?? 1,
@@ -175,6 +183,16 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
                 hint: 'VD: Hotdog, Mozzarella...',
                 isDark: isDark,
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'Vui lòng nhập tên' : null,
+              ),
+              const SizedBox(height: 14),
+
+              // ── Mã nguyên liệu (SKU) ─────────────────────────
+              PosFormField(
+                controller: _skuCtrl,
+                label: 'Mã nguyên liệu (SKU) *',
+                hint: 'VD: NL001',
+                isDark: isDark,
+                validator: (v) => (v == null || v.trim().isEmpty) ? 'Vui lòng nhập mã nguyên liệu' : null,
               ),
               const SizedBox(height: 14),
 
@@ -301,7 +319,7 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
                 ]),
                 PosFormHelpers.infoBox(
                     'Số bịch tiêu hao = làm tròn lên (tổng phần ÷ số phần mỗi bịch). '
-                    'Phần này không đối soát tồn cuối ca.', isDark),
+                        'Phần này không đối soát tồn cuối ca.', isDark),
               ],
 
               const SizedBox(height: 4),
@@ -326,7 +344,7 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
                     filled: true,
                     fillColor: posBg(isDark),
                     contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                         borderSide: BorderSide(color: posDivider(isDark))),
@@ -348,9 +366,9 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
                 const SizedBox(height: 6),
                 PosFormHelpers.infoBox(
                     'Khi bán xé lẻ: 1 ${_unitCtrl.text.trim().isEmpty ? "bịch" : _unitCtrl.text.trim()} '
-                    '= ${_perPackCtrl.text.trim().isEmpty ? "?" : _perPackCtrl.text.trim()} $_looseUnit. '
-                    'Long-press sản phẩm để nhập số $_looseUnit + giá tay.'
-                    '${(_looseUnit == "Kg" || _looseUnit == "Lít") ? " (cho phép nhập số lẻ)" : ""}',
+                        '= ${_perPackCtrl.text.trim().isEmpty ? "?" : _perPackCtrl.text.trim()} $_looseUnit. '
+                        'Long-press sản phẩm để nhập số $_looseUnit + giá tay.'
+                        '${(_looseUnit == "Kg" || _looseUnit == "Lít") ? " (cho phép nhập số lẻ)" : ""}',
                     isDark),
               ],
 

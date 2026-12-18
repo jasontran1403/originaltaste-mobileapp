@@ -711,6 +711,19 @@ class PosService {
     }
   }
 
+  Future<int?> getLastSyncedInvoiceTime() async {
+    final res = await DioClient.instance.get<Map<String, dynamic>>(
+      '$_base/orders/invoice-sync/last-issued-time',
+      fromData: (d) => _asMap(d),
+    );
+    if (res.isSuccess && res.data != null) {
+      final v = res.data!['lastIssuedAt'];
+      if (v is int) return v;
+      if (v is num) return v.toInt();
+    }
+    return null;
+  }
+
   Future<PosOrderModel> cancelOrder(int orderId, String password) async {
     final res = await DioClient.instance.post<PosOrderModel>(
       '$_base/orders/$orderId/cancel',

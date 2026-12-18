@@ -8,6 +8,7 @@ import 'package:originaltaste/services/admin_service.dart';
 import 'package:originaltaste/data/models/pos/pos_product_model.dart';
 import '../../../data/models/pos/pos_draft_models.dart';
 import '../../pos/widgets/_pos_form_helpers.dart';
+import '../../../shared/widgets/form_toast.dart';
 import '../../pos/widgets/pos_variant_picker_sheet.dart';
 
 class AdminProductFormSheet extends StatefulWidget {
@@ -126,7 +127,10 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
   }
 
   Future<void> _save() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      PosFormHelpers.showError(context, firstFormError(_formKey) ?? kRequiredFieldsMessage);
+      return;
+    }
     if (_selCat == null) {
       PosFormHelpers.showError(context, 'Vui lòng chọn danh mục');
       return;

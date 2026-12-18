@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../data/models/management/management_models.dart';
 import '../../../shared/widgets/management_shared_widgets.dart';
+import '../../../shared/widgets/form_toast.dart';
 import '../controller/ingredient_controller.dart';
 
 class IngredientFormSheet extends ConsumerWidget {
@@ -74,8 +75,8 @@ class IngredientFormSheet extends ConsumerWidget {
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Icon(
-                  isEdit ? Icons.edit_outlined : Icons.add_rounded,
-                  size: 18, color: primary),
+                    isEdit ? Icons.edit_outlined : Icons.add_rounded,
+                    size: 18, color: primary),
               ),
               const SizedBox(width: 10),
               Text(
@@ -102,6 +103,17 @@ class IngredientFormSheet extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
 
+            // Mã nguyên liệu (SKU)
+            MgmtTextField(
+              controller:  notifier.skuCtrl,
+              label:       'Mã nguyên liệu (SKU) *',
+              hint:        'VD: NL-001',
+              prefixIcon:  Icons.qr_code_2_outlined,
+              validator: (v) =>
+              (v == null || v.trim().isEmpty) ? 'Vui lòng nhập mã nguyên liệu' : null,
+            ),
+            const SizedBox(height: 12),
+
             // Đơn vị + Số lượng (2 cột)
             Row(children: [
               Expanded(
@@ -112,7 +124,7 @@ class IngredientFormSheet extends ConsumerWidget {
                   hint:        'Kg, lít, hộp...',
                   prefixIcon:  Icons.straighten_outlined,
                   validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Nhập đơn vị' : null,
+                  (v == null || v.trim().isEmpty) ? 'Nhập đơn vị' : null,
                 ),
               ),
               const SizedBox(width: 10),
@@ -177,6 +189,11 @@ class IngredientFormSheet extends ConsumerWidget {
                 flex: 2,
                 child: ElevatedButton(
                   onPressed: formState.isSaving ? null : () async {
+                    if (!(notifier.formKey.currentState?.validate() ?? false)) {
+                      showErrorSnack(context,
+                          firstFormError(notifier.formKey) ?? kRequiredFieldsMessage);
+                      return;
+                    }
                     final result = await notifier.save();
                     if (!context.mounted) return;
                     if (result != null) {
@@ -196,12 +213,12 @@ class IngredientFormSheet extends ConsumerWidget {
                   ),
                   child: formState.isSaving
                       ? const SizedBox(
-                          width: 18, height: 18,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white))
+                      width: 18, height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white))
                       : Text(isEdit ? 'Lưu thay đổi' : 'Thêm nguyên liệu',
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 14)),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 14)),
                 ),
               ),
             ]),

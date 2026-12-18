@@ -198,6 +198,23 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
   //          • Xác nhận: sheet đóng và trả override → mới gọi API đồng bộ
   //   Đóng sheet bằng nút X / vuốt xuống → overrides == null → không làm gì.
   Future<void> _syncOrder(PosOrderModel order) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final lastIssued = await PosService.instance.getLastSyncedInvoiceTime();
+    if (!mounted) return;
+    if (lastIssued != null && order.createdAt > 0 && order.createdAt < lastIssued) {
+      messenger.showSnackBar(SnackBar(
+        content: Text(
+          'Không thể đồng bộ đơn ${order.orderCode}: giao dịch lúc ${_fmtDT(order.createdAt)} '
+              'sớm hơn hóa đơn mới nhất đã phát hành (${_fmtDT(lastIssued)}). '
+              'Hóa đơn số sau không được có thời điểm lập sớm hơn số trước.',
+        ),
+        backgroundColor: Colors.orange,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ));
+      return;
+    }
     final overrides = await showModalBottomSheet<List<Map<String, dynamic>>>(
       context: context,
       isScrollControlled: true,
@@ -205,7 +222,6 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
       builder: (_) => _SyncInvoiceSheet(order: order),
     );
     if (overrides == null) return;
-    final messenger = ScaffoldMessenger.of(context);
     try {
       await PosService.instance.syncOrderInvoice(order.id, items: overrides);
       if (!mounted) return;
@@ -1987,23 +2003,17 @@ class _OrderTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              // 2026-11-20: Nút đồng bộ sang hóa đơn (chỉ store nguồn, vd store 6)
+              // Nút đồng bộ sang hóa đơn (chỉ store nguồn, vd store 6).
+              // 4 trạng thái theo PosOrderModel.syncButtonState:
+              //   idle    → "Sync HĐ"            (tím, bấm → mở modal)
+              //   pending → "Đang phát hành"     (vàng, disabled, không mở modal)
+              //   issued  → "HĐ <số hóa đơn>"    (xám, disabled, không mở modal)
+              //   error   → "HĐ lỗi — thử lại"   (đỏ, bấm → mở modal retry)
               if (onSync != null) ...[
-                GestureDetector(
-                  onTap: onSync,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF6366F1).withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(7),
-                      border: Border.all(color: const Color(0xFF6366F1).withOpacity(0.25)),
-                    ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: const [
-                      Icon(Icons.sync_rounded, size: 13, color: Color(0xFF6366F1)),
-                      SizedBox(width: 3),
-                      Text('Sync HĐ', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF6366F1))),
-                    ]),
-                  ),
+                _SyncInvoiceChip(
+                  state:   order.syncButtonState,
+                  invoiceNo: order.eInvoiceNo,
+                  onTap:   onSync!,
                 ),
                 const SizedBox(width: 6),
               ],
@@ -2025,6 +2035,76 @@ class _OrderTile extends StatelessWidget {
         ]),
       ),
     );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+// SYNC INVOICE CHIP — 4 trạng thái cho nút Sync HĐ
+// ═══════════════════════════════════════════════════════════════
+//
+// idle    → "Sync HĐ"          (tím, bấm mở modal đồng bộ)
+// pending → "Đang phát hành"   (vàng, disabled, không mở modal)
+// issued  → "HĐ <số>"          (xám, disabled, không mở modal)
+// error   → "HĐ lỗi — thử lại" (đỏ, bấm mở modal retry)
+//
+// Dùng ở _OrderTile, chỉ hiển thị khi onSync != null (user có quyền sync).
+
+class _SyncInvoiceChip extends StatelessWidget {
+  final PosSyncButtonState state;
+  final String? invoiceNo;
+  final VoidCallback onTap;
+  const _SyncInvoiceChip({
+    required this.state,
+    required this.invoiceNo,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final (Color fg, IconData icon, String label, bool clickable) = switch (state) {
+      PosSyncButtonState.issued => (
+      const Color(0xFF64748B),
+      Icons.check_circle_outline_rounded,
+      'HĐ ${invoiceNo ?? '-'}',
+      false,
+      ),
+      PosSyncButtonState.pending => (
+      const Color(0xFFD97706),
+      Icons.hourglass_bottom_rounded,
+      'Đang phát hành',
+      false,
+      ),
+      PosSyncButtonState.error => (
+      const Color(0xFFDC2626),
+      Icons.error_outline_rounded,
+      'HĐ lỗi — thử lại',
+      true,
+      ),
+      PosSyncButtonState.idle => (
+      const Color(0xFF6366F1),
+      Icons.sync_rounded,
+      'Sync HĐ',
+      true,
+      ),
+    };
+
+    final chip = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+      decoration: BoxDecoration(
+        color:        fg.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(7),
+        border:       Border.all(color: fg.withOpacity(0.25)),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 13, color: fg),
+        const SizedBox(width: 3),
+        Text(label,
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: fg)),
+      ]),
+    );
+
+    // Pending / issued: không gắn GestureDetector → bấm cũng không ra modal.
+    return clickable ? GestureDetector(onTap: onTap, child: chip) : chip;
   }
 }
 

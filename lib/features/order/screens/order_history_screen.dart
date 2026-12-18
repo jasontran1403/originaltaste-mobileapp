@@ -652,6 +652,9 @@ class _SaleHistoryListState extends State<_SaleHistoryList> {
             ));
           }
           return _SaleOrderCard(
+            // Key theo id đơn → State của mỗi card (_isIssuing, _justQueued...)
+            // không "lẫn" sang đơn khác khi list reorder / paging / reload.
+            key:          ValueKey('sale-${_items[i].id}'),
             order:        _items[i],
             isDark:       widget.isDark,
             primary:      widget.primary,
@@ -843,6 +846,7 @@ class _SaleOrderCard extends StatefulWidget {
   final VoidCallback? onCancelled;
 
   const _SaleOrderCard({
+    super.key,
     required this.order,
     required this.isDark,
     required this.primary,
@@ -858,8 +862,16 @@ class _SaleOrderCard extends StatefulWidget {
 }
 
 class _SaleOrderCardState extends State<_SaleOrderCard> {
-  bool _isExporting  = false;
-  bool _isCancelling = false;
+  bool _isExporting     = false;
+  bool _isCancelling    = false;
+  bool _isIssuing       = false;
+  bool _isOpeningPdf    = false;
+  /// Cờ "vừa mới bấm phát hành xong" — đảm bảo nút đổi sang
+  /// "Đang chờ phát hành" ngay lập tức, không phải chờ reload API trả về
+  /// trạng thái QUEUED mới cập nhật. Khi backend đã sync xong trạng thái
+  /// (reload tiếp theo trả về eInvoiceStatus != null), cờ này cũng không
+  /// cần dùng nữa vì state thật từ server đã đủ.
+  bool _justQueued      = false;
   OrderModel get o => widget.order;
 
   bool get _isCancelled => '${o.status}'.toUpperCase().contains('CANCEL');
@@ -1000,42 +1012,191 @@ class _SaleOrderCardState extends State<_SaleOrderCard> {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-      child: Row(children: [
-        if (canCancel) ...[
+      child: Column(children: [
+        Row(children: [
+          if (canCancel) ...[
+            Expanded(child: _ActionBtn(
+              icon: _isCancelling
+                  ? Icons.hourglass_empty_rounded
+                  : Icons.cancel_outlined,
+              label:   _isCancelling ? 'Đang hủy...' : 'Hủy',
+              onTap:   _isCancelling ? null : () => _confirmCancel(context),
+              loading: _isCancelling,
+              outlined: true,
+              color:   AppColors.error,
+            )),
+            const SizedBox(width: 10),
+          ],
           Expanded(child: _ActionBtn(
-            icon: _isCancelling
-                ? Icons.hourglass_empty_rounded
-                : Icons.cancel_outlined,
-            label:   _isCancelling ? 'Đang hủy...' : 'Hủy',
-            onTap:   _isCancelling ? null : () => _confirmCancel(context),
-            loading: _isCancelling,
+            icon:     Icons.visibility_outlined,
+            label:    'Chi tiết',
+            onTap:    () => context.push('/order-detail/${o.id}'),
             outlined: true,
-            color:   AppColors.error,
+            color:    widget.secondary,
           )),
           const SizedBox(width: 10),
-        ],
-        Expanded(child: _ActionBtn(
-          icon:     Icons.visibility_outlined,
-          label:    'Chi tiết',
-          onTap:    () => context.push('/order-detail/${o.id}'),
-          outlined: true,
-          color:    widget.secondary,
-        )),
-        const SizedBox(width: 10),
-        Expanded(child: _ActionBtn(
-          icon: _isExporting
-              ? Icons.hourglass_empty_rounded
-              : Icons.picture_as_pdf_outlined,
-          // 3 nút → rút gọn nhãn cho vừa; 2 nút → giữ "Tạo Invoice"
-          label:   _isExporting
-              ? 'Đang tạo...'
-              : (canCancel ? 'Invoice' : 'Tạo Invoice'),
-          onTap:   _isExporting ? null : () => _exportInvoice(context),
-          loading: _isExporting,
-          color:   widget.primary,
-        )),
+          Expanded(child: _ActionBtn(
+            icon: _isExporting
+                ? Icons.hourglass_empty_rounded
+                : Icons.picture_as_pdf_outlined,
+            // 3 nút → rút gọn nhãn cho vừa; 2 nút → giữ "Tạo Invoice"
+            label:   _isExporting
+                ? 'Đang tạo...'
+                : (canCancel ? 'Invoice' : 'Tạo Invoice'),
+            onTap:   _isExporting ? null : () => _exportInvoice(context),
+            loading: _isExporting,
+            color:   widget.primary,
+          )),
+        ]),
+        const SizedBox(height: 10),
+        SizedBox(width: double.infinity, child: _buildIssueButton(context)),
       ]),
     );
+  }
+
+  /// Nút Phát hành hóa đơn — 3 trạng thái được LƯU vào đơn:
+  ///   issued  (eInvoiceNo != null)                     → "Đã phát hành — Số HĐ <mã>" (xanh dương, mở PDF)
+  ///   pending (eInvoiceStatus ∈ QUEUED/ISSUING/DRAFT)  → "Đang phát hành"             (vàng, disabled)
+  ///   idle    (còn lại)                                → "Phát hành hóa đơn"          (xanh lá, mở popup)
+  ///
+  /// Trạng thái được BE lưu vào DB ngay khi user bấm (QUEUED), nên khi
+  /// rời trang & quay lại nút vẫn hiện đúng. Local flag `_justQueued` chỉ
+  /// bridge khoảng thời gian trước khi reload trả về trạng thái từ BE.
+  Widget _buildIssueButton(BuildContext context) {
+    final state = o.eInvoiceButtonState;
+
+    // Optimistic: vừa bấm phát hành xong NHƯNG reload vẫn chưa thấy trạng
+    // thái mới từ BE (còn null/ERROR → idle) → hiện "Đang phát hành" ngay.
+    if (_justQueued && state == EInvoiceButtonState.idle) return _pendingBtn();
+
+    switch (state) {
+      case EInvoiceButtonState.issued:
+        return _ActionBtn(
+          icon:    _isOpeningPdf
+              ? Icons.hourglass_empty_rounded
+              : Icons.check_circle_outline_rounded,
+          label:   _isOpeningPdf
+              ? 'Đang mở hóa đơn...'
+              : 'Đã phát hành — Số HĐ ${o.eInvoiceNo}',
+          onTap:   _isOpeningPdf ? null : () => _viewEInvoice(context),
+          loading: _isOpeningPdf,
+          color:   const Color(0xFF2563EB),
+          outlined: true,
+        );
+
+      case EInvoiceButtonState.pending:
+        return _pendingBtn();
+
+      case EInvoiceButtonState.error:
+      // Worker đã chạy nhưng Viettel/CQT trả lỗi — cho user biết và cho
+      // bấm lại. BE's validateAndEnqueue không chặn status=ERROR nên lần
+      // bấm tiếp theo sẽ tạo job mới, dùng lại eInvoiceTransactionId (UUID)
+      // đã lưu → Viettel UPDATE đúng record cũ, không sinh trùng.
+        return _ActionBtn(
+          icon: _isIssuing
+              ? Icons.hourglass_empty_rounded
+              : Icons.refresh_rounded,
+          label:   _isIssuing ? 'Đang gửi...' : 'Phát hành lỗi — bấm thử lại',
+          onTap:   _isIssuing ? null : () => _confirmAndIssueEInvoice(context),
+          loading: _isIssuing,
+          color:   const Color(0xFFDC2626),
+          outlined: true,
+        );
+
+      case EInvoiceButtonState.idle:
+        return _ActionBtn(
+          icon: _isIssuing
+              ? Icons.hourglass_empty_rounded
+              : Icons.receipt_long_outlined,
+          label:   _isIssuing ? 'Đang gửi...' : 'Phát hành hóa đơn',
+          onTap:   _isIssuing ? null : () => _confirmAndIssueEInvoice(context),
+          loading: _isIssuing,
+          color:   const Color(0xFF16A34A),
+        );
+    }
+  }
+
+  Widget _pendingBtn() => const _ActionBtn(
+    icon:    Icons.hourglass_bottom_rounded,
+    label:   'Đang phát hành',
+    onTap:   null,
+    color:   Color(0xFFD97706),
+    outlined: true,
+  );
+
+  /// Tải & mở PDF hóa đơn Viettel đã phát hành (eInvoiceNo đã có).
+  Future<void> _viewEInvoice(BuildContext ctx) async {
+    setState(() => _isOpeningPdf = true);
+    try {
+      await OrderService.instance.viewSaleEInvoicePdf(o.id, ctx);
+    } catch (e) {
+      if (!ctx.mounted) return;
+      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+        content:         Text('Không mở được hóa đơn: $e'),
+        backgroundColor: Colors.red.shade700,
+        behavior:        SnackBarBehavior.floating,
+      ));
+    } finally {
+      if (mounted) setState(() => _isOpeningPdf = false);
+    }
+  }
+
+  /// Popup xác nhận trước khi đẩy đơn vào hàng đợi phát hành.
+  Future<void> _confirmAndIssueEInvoice(BuildContext context) async {
+    final isDark = widget.isDark;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: isDark ? AppColors.darkCard : Colors.white,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16)),
+        title: Row(children: const [
+          Icon(Icons.receipt_long_rounded,
+              color: Color(0xFF16A34A), size: 24),
+          SizedBox(width: 10),
+          Expanded(
+            child: Text('Phát hành hóa đơn',
+                style: TextStyle(
+                    fontSize: 17, fontWeight: FontWeight.w800)),
+          ),
+        ]),
+        content: Text(
+          'Bạn có chắc muốn phát hành hóa đơn cho đơn ${o.orderCode}?\n\n'
+              'Đơn sẽ được đưa vào hàng đợi phát hành của Viettel và '
+              'xử lý tuần tự theo đúng thứ tự thời gian tạo đơn. '
+              'Sau khi phát hành xong, kéo xuống để làm mới và xem số hóa đơn.',
+          style: TextStyle(
+              fontSize: 13.5,
+              height:   1.4,
+              color: isDark
+                  ? AppColors.darkTextSecondary
+                  : AppColors.lightTextSecondary),
+        ),
+        actionsPadding:
+        const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Không',
+                style: TextStyle(color: widget.secondary)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF16A34A),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('Phát hành'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && context.mounted) {
+      await _issueEInvoice(context);
+    }
   }
 
   // ── Popup xác nhận hủy ──────────────────────────────────────────
@@ -1141,6 +1302,44 @@ class _SaleOrderCardState extends State<_SaleOrderCard> {
       ));
     } finally {
       if (mounted) setState(() => _isExporting = false);
+    }
+  }
+
+  Future<void> _issueEInvoice(BuildContext ctx) async {
+    setState(() => _isIssuing = true);
+    try {
+      final res = await OrderService.instance.issueSaleEInvoice(o.id);
+      if (!ctx.mounted) return;
+      final ok = res.isSuccess && res.data != null;
+      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+        content:         Text(ok
+            ? (res.message.isNotEmpty ? res.message : 'Đã đưa vào phòng chờ phát hành.')
+            : (res.message.isNotEmpty ? res.message : 'Không phát hành được hóa đơn.')),
+        backgroundColor: ok ? Colors.green.shade700 : Colors.orange.shade800,
+        behavior:        SnackBarBehavior.floating,
+        duration:        const Duration(seconds: 5),
+      ));
+
+      if (ok) {
+        // Optimistic: đổi nút sang "Đang chờ phát hành" NGAY, không chờ reload.
+        // Backend đã nhận yêu cầu và sẽ set eInvoiceStatus=QUEUED trong DB,
+        // nhưng reload list qua mạng có độ trễ — user thấy nút đổi liền
+        // thay vì vẫn còn màu xanh "Phát hành hóa đơn" một lúc.
+        setState(() => _justQueued = true);
+        // Reload list để lấy trạng thái thật (QUEUED/DRAFT/ISSUED/eInvoiceNo)
+        // từ backend — khi về đã có dữ liệu mới, `_justQueued` vẫn giữ nhưng
+        // không ảnh hưởng vì button logic đã chạy trên state mới.
+        widget.onCancelled?.call();
+      }
+    } catch (e) {
+      if (!ctx.mounted) return;
+      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+        content:         Text('Lỗi: $e'),
+        backgroundColor: Colors.red.shade700,
+        behavior:        SnackBarBehavior.floating,
+      ));
+    } finally {
+      if (mounted) setState(() => _isIssuing = false);
     }
   }
 }

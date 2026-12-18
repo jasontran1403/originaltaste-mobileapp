@@ -8,6 +8,7 @@ import '../../../app/theme/app_colors.dart';
 import '../../../data/models/management/management_models.dart';
 import '../../../shared/widgets/image_picker_field.dart';
 import '../../../shared/widgets/management_shared_widgets.dart';
+import '../../../shared/widgets/form_toast.dart';
 import '../controller/product_controller.dart';
 
 class ProductFormSheet extends ConsumerStatefulWidget {
@@ -147,6 +148,17 @@ class _ProductFormSheetState extends ConsumerState<ProductFormSheet> {
                   if (v.trim().length < 2) return 'Tên quá ngắn';
                   return null;
                 },
+              ),
+              const SizedBox(height: 12),
+
+              // ── Mã sản phẩm (SKU) ───────────────────────────────
+              MgmtTextField(
+                controller: _n.skuCtrl,
+                label:      'Mã sản phẩm (SKU) *',
+                hint:       'VD: SP-001',
+                prefixIcon: Icons.qr_code_2_outlined,
+                validator: (v) =>
+                (v == null || v.trim().isEmpty) ? 'Vui lòng nhập mã sản phẩm' : null,
               ),
               const SizedBox(height: 12),
 
@@ -321,6 +333,11 @@ class _ProductFormSheetState extends ConsumerState<ProductFormSheet> {
                     onPressed: (s.isSaving || s.isUploading || _n.hasTierErrors)
                         ? null
                         : () async {
+                      if (!(_n.formKey.currentState?.validate() ?? false)) {
+                        showErrorSnack(context,
+                            firstFormError(_n.formKey) ?? kRequiredFieldsMessage);
+                        return;
+                      }
                       final result = await _n.save();
                       if (!context.mounted) return;
                       if (result != null) {

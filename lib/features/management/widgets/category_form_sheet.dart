@@ -7,6 +7,7 @@ import '../../../app/theme/app_colors.dart';
 import '../../../data/models/management/management_models.dart';
 import '../../../shared/widgets/image_picker_field.dart';
 import '../../../shared/widgets/management_shared_widgets.dart';
+import '../../../shared/widgets/form_toast.dart';
 import '../controller/category_controller.dart';
 
 class CategoryFormSheet extends ConsumerWidget {
@@ -166,6 +167,11 @@ class CategoryFormSheet extends ConsumerWidget {
                   flex: 2,
                   child: ElevatedButton(
                     onPressed: (s.isSaving || s.isUploading) ? null : () async {
+                      if (!(n.formKey.currentState?.validate() ?? false)) {
+                        showErrorSnack(context,
+                            firstFormError(n.formKey) ?? kRequiredFieldsMessage);
+                        return;
+                      }
                       final result = await n.save();
                       if (!context.mounted) return;
                       if (result != null) {
@@ -184,15 +190,15 @@ class CategoryFormSheet extends ConsumerWidget {
                     ),
                     child: s.isSaving
                         ? const SizedBox(
-                            width: 18, height: 18,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white))
+                        width: 18, height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
                         : s.isUploading
-                            ? const Text('Đang upload...',
-                                style: TextStyle(fontWeight: FontWeight.w700))
-                            : Text(isEdit ? 'Lưu thay đổi' : 'Thêm danh mục',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700, fontSize: 14)),
+                        ? const Text('Đang upload...',
+                        style: TextStyle(fontWeight: FontWeight.w700))
+                        : Text(isEdit ? 'Lưu thay đổi' : 'Thêm danh mục',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 14)),
                   ),
                 ),
               ]),

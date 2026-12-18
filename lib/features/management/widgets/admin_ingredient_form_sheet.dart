@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:originaltaste/services/admin_service.dart';
 
 import '../../pos/widgets/_pos_form_helpers.dart';
+import '../../../shared/widgets/form_toast.dart';
 
 class AdminIngredientFormSheet extends StatefulWidget {
   final Map<String, dynamic>? ingredient;
@@ -76,7 +77,10 @@ class _AdminIngredientFormSheetState
   }
 
   Future<void> _save() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      PosFormHelpers.showError(context, firstFormError(_formKey) ?? kRequiredFieldsMessage);
+      return;
+    }
     setState(() => _saving = true);
     try {
       final body = <String, dynamic>{
