@@ -40,19 +40,17 @@ post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
     target.build_configurations.each do |config|
+      # MLKit / mobile_scanner / file_saver... chưa có slice arm64 cho SIMULATOR.
+      # → Build simulator bằng x86_64 (Rosetta); các pod biên dịch từ source
+      #   (vd objective_c) vẫn tự build x86_64 bình thường.
+      # LƯU Ý: chỉ hiệu lực với simulator iOS <= 18.x. Simulator iOS 26+ bắt buộc
+      #        arm64 (không còn Rosetta) → phải chạy trên iPad thật.
       config.build_settings['EXCLUDED_ARCHS[sdk=iphonesimulator*]'] = 'arm64'
-      config.build_settings['ONLY_ACTIVE_ARCH'] = 'NO'
-      config.build_settings['VALID_ARCHS'] = 'arm64 armv7' if config.name == 'Release'
-      config.build_settings['VALID_ARCHS'] = 'arm64 armv7' if config.name == 'Profile'
-    end
-  end
 
-  # Strip x86_64 khỏi objective_c.framework sau khi pod install
-  installer.pods_project.targets.each do |target|
-    next unless target.name == 'objective_c'
-    target.build_configurations.each do |config|
-      config.build_settings['EXCLUDED_ARCHS'] = 'x86_64 i386'
-      config.build_settings['VALID_ARCHS'] = 'arm64 armv7'
+      # Đồng bộ deployment target tối thiểu, tránh cảnh báo version.
+      if config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'].to_f < 15.5
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.5'
+      end
     end
   end
 end

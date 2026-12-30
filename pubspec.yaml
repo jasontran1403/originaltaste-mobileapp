@@ -1,7 +1,7 @@
 name: originaltaste
 description: Original Taste - Multi-role POS & Management App
 publish_to: 'none'
-version: 1.0.2+116
+version: 1.0.2+120
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -15,7 +15,7 @@ dependencies:
 
   cupertino_icons: ^1.0.8
   camera: ^0.11.0
-  google_mlkit_text_recognition: ^0.13.0
+
   file_picker: ^8.1.2
   pdfx: ^2.6.0
 
@@ -23,6 +23,8 @@ dependencies:
   package_info_plus: ^8.0.0
 
   keyboard_actions: ^4.2.0
+
+  uuid: ^4.0.0
 
   # ── Data export
   path_provider: ^2.1.2

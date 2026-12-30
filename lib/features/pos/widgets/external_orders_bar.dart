@@ -17,6 +17,13 @@ const _grabColor = Color(0xFF00B14F);
 const _shopeeColor = Color(0xFFEE4D2D);
 const _appBlue = Color(0xFF2563EB); // nút chung "App"
 
+/// Kết quả đổ đơn Grab vào giỏ.
+enum GrabImportResult { imported, comboManual, nothingMatched }
+
+/// Callback đổ 1 đơn Grab vào giỏ (do pos_screen cung cấp).
+typedef GrabImportCallback = Future<GrabImportResult> Function(
+    ExternalOrderModel order, ExternalOrderDetail detail);
+
 Color _platformColor(ExternalPlatform p) =>
     p == ExternalPlatform.shopeeFood ? _shopeeColor : _grabColor;
 
@@ -26,7 +33,8 @@ IconData _platformIcon(ExternalPlatform p) => Icons.delivery_dining_rounded;
 /// Badge = tổng số đơn chưa xử lý của tất cả sàn (cộng dồn).
 /// Bấm → modal (animation) liệt kê các sàn đang có đơn + số lượng.
 class ExternalOrdersBar extends ConsumerWidget {
-  const ExternalOrdersBar({super.key});
+  final GrabImportCallback? onImportGrab;
+  const ExternalOrdersBar({super.key, this.onImportGrab});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -37,7 +45,7 @@ class ExternalOrdersBar extends ConsumerWidget {
 
     return _AppFab(
       total: total,
-      onTap: () => _showPlatformPicker(context, ref),
+      onTap: () => _showPlatformPicker(context, ref, onImportGrab),
     );
   }
 }
@@ -118,7 +126,8 @@ class _AppFab extends StatelessWidget {
 // Modal chọn sàn (animation) — nổi phía trên nút App
 // ══════════════════════════════════════════════════════════════════
 
-void _showPlatformPicker(BuildContext context, WidgetRef ref) {
+void _showPlatformPicker(
+    BuildContext context, WidgetRef ref, GrabImportCallback? onImportGrab) {
   showGeneralDialog(
     context: context,
     barrierDismissible: true,
@@ -140,7 +149,7 @@ void _showPlatformPicker(BuildContext context, WidgetRef ref) {
               child: _PlatformPickerCard(
                 onPick: (p) {
                   Navigator.of(ctx).pop();
-                  _showOrdersSheet(context, ref, p);
+                  _showOrdersSheet(context, ref, p, onImportGrab);
                 },
               ),
             ),
@@ -251,27 +260,30 @@ class _PlatformPickerCard extends ConsumerWidget {
 // Bottom sheet: danh sách đơn của 1 sàn
 // ══════════════════════════════════════════════════════════════════
 
-void _showOrdersSheet(BuildContext context, WidgetRef ref, ExternalPlatform p) {
+void _showOrdersSheet(BuildContext context, WidgetRef ref, ExternalPlatform p,
+    GrabImportCallback? onImportGrab) {
   // Nạp danh sách mới nhất khi mở.
   ref.read(externalOrderControllerProvider.notifier).loadOrders(p);
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => _OrdersSheet(platform: p),
+    builder: (_) => _OrdersSheet(platform: p, onImportGrab: onImportGrab),
   );
 }
 
 class _OrdersSheet extends ConsumerWidget {
   final ExternalPlatform platform;
-  const _OrdersSheet({required this.platform});
+  final GrabImportCallback? onImportGrab;
+  const _OrdersSheet({required this.platform, this.onImportGrab});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cs = Theme.of(context).colorScheme;
     final color = _platformColor(platform);
     final state = ref.watch(externalOrderControllerProvider);
-    final orders = state.orders[platform] ?? const [];
+    final orders = [...(state.orders[platform] ?? const [])]
+      ..sort((a, b) => (b.externalCreatedAt ?? 0).compareTo(a.externalCreatedAt ?? 0));
 
     return DraggableScrollableSheet(
       initialChildSize: 0.7,
@@ -304,7 +316,7 @@ class _OrdersSheet extends ConsumerWidget {
                 const Spacer(),
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
                       color: color.withOpacity(0.12),
                       borderRadius: BorderRadius.circular(20)),
@@ -318,20 +330,21 @@ class _OrdersSheet extends ConsumerWidget {
             Expanded(
               child: orders.isEmpty
                   ? Center(
-                      child: Text('Không có đơn chờ xử lý',
-                          style: TextStyle(
-                              color: cs.onSurface.withOpacity(0.5))))
+                  child: Text('Không có đơn chờ xử lý',
+                      style: TextStyle(
+                          color: cs.onSurface.withOpacity(0.5))))
                   : ListView.separated(
-                      controller: scrollCtrl,
-                      padding: const EdgeInsets.all(12),
-                      itemCount: orders.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 8),
-                      itemBuilder: (_, i) => _OrderTile(
-                        order: orders[i],
-                        color: color,
-                        onTap: () => _showOrderDetail(context, ref, orders[i]),
-                      ),
-                    ),
+                controller: scrollCtrl,
+                padding: const EdgeInsets.all(12),
+                itemCount: orders.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (_, i) => _OrderTile(
+                  order: orders[i],
+                  color: color,
+                  onTap: () =>
+                      _showOrderDetail(context, ref, orders[i], onImportGrab),
+                ),
+              ),
             ),
           ],
         ),
@@ -396,6 +409,18 @@ class _OrderTile extends StatelessWidget {
                     style: TextStyle(
                         fontSize: 12, color: cs.onSurface.withOpacity(0.6)),
                   ),
+                  if (order.externalCreatedAt != null) ...[
+                    const SizedBox(height: 3),
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.schedule_rounded,
+                          size: 12, color: cs.onSurface.withOpacity(0.45)),
+                      const SizedBox(width: 4),
+                      Text(_fmtOrderTime(order.externalCreatedAt),
+                          style: TextStyle(
+                              fontSize: 11.5,
+                              color: cs.onSurface.withOpacity(0.55))),
+                    ]),
+                  ],
                 ],
               ),
             ),
@@ -416,19 +441,20 @@ class _OrderTile extends StatelessWidget {
 // Bottom sheet: chi tiết đơn + nút Xử lý
 // ══════════════════════════════════════════════════════════════════
 
-void _showOrderDetail(
-    BuildContext context, WidgetRef ref, ExternalOrderModel order) {
+void _showOrderDetail(BuildContext context, WidgetRef ref,
+    ExternalOrderModel order, GrabImportCallback? onImportGrab) {
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => _OrderDetailSheet(order: order),
+    builder: (_) => _OrderDetailSheet(order: order, onImportGrab: onImportGrab),
   );
 }
 
 class _OrderDetailSheet extends ConsumerStatefulWidget {
   final ExternalOrderModel order;
-  const _OrderDetailSheet({required this.order});
+  final GrabImportCallback? onImportGrab;
+  const _OrderDetailSheet({required this.order, this.onImportGrab});
 
   @override
   ConsumerState<_OrderDetailSheet> createState() => _OrderDetailSheetState();
@@ -443,9 +469,40 @@ class _OrderDetailSheetState extends ConsumerState<_OrderDetailSheet> {
     _future = _load();
   }
 
+  ExternalOrderDetail? _loadedDetail;
+
   Future<ExternalOrderDetail?> _load() async {
     final res = await ExternalOrderService.instance.getDetail(widget.order.id);
-    return res.isSuccess ? res.data : null;
+    _loadedDetail = res.isSuccess ? res.data : null;
+    return _loadedDetail;
+  }
+
+  bool get _canImport =>
+      widget.onImportGrab != null &&
+          widget.order.platform == ExternalPlatform.grabFood;
+
+  Future<void> _onProcess() async {
+    final notifier = ref.read(externalOrderControllerProvider.notifier);
+    // Grab + có callback đổ giỏ → thử đổ vào giỏ.
+    if (_canImport && _loadedDetail != null) {
+      final result = await widget.onImportGrab!(widget.order, _loadedDetail!);
+      if (!mounted) return;
+      switch (result) {
+        case GrabImportResult.imported:
+        case GrabImportResult.comboManual:
+          notifier.handle(widget.order); // đánh dấu đã xử lý + gỡ khỏi list
+          Navigator.pop(context);
+          break;
+        case GrabImportResult.nothingMatched:
+        // Giữ đơn trong list để xử lý tay; chỉ đóng sheet.
+          Navigator.pop(context);
+          break;
+      }
+      return;
+    }
+    // Mặc định (Shopee, hoặc chưa tải được chi tiết): đánh dấu xử lý như cũ.
+    notifier.handle(widget.order);
+    Navigator.pop(context);
   }
 
   @override
@@ -505,17 +562,13 @@ class _OrderDetailSheetState extends ConsumerState<_OrderDetailSheet> {
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12)),
                     ),
-                    icon: const Icon(Icons.check_circle_outline_rounded),
-                    label: const Text('Xử lý',
-                        style: TextStyle(
+                    icon: Icon(_canImport
+                        ? Icons.add_shopping_cart_rounded
+                        : Icons.check_circle_outline_rounded),
+                    label: Text(_canImport ? 'Đưa vào giỏ' : 'Xử lý',
+                        style: const TextStyle(
                             fontSize: 16, fontWeight: FontWeight.w800)),
-                    onPressed: () {
-                      ref
-                          .read(externalOrderControllerProvider.notifier)
-                          .handle(widget.order);
-                      // Đóng chi tiết; list phía sau tự cập nhật (đơn bị gỡ).
-                      Navigator.pop(context);
-                    },
+                    onPressed: _onProcess,
                   ),
                 ),
               ),
@@ -536,9 +589,26 @@ class _OrderDetailSheetState extends ConsumerState<_OrderDetailSheet> {
         Row(children: [
           Icon(_platformIcon(widget.order.platform), color: color, size: 28),
           const SizedBox(width: 10),
-          Text(d.displayId.isEmpty ? widget.order.externalId : d.displayId,
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-          const Spacer(),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(d.displayId.isEmpty ? widget.order.externalId : d.displayId,
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+              // Phase #26 — thời gian đặt món ngay dưới mã GF/SPX.
+              if (widget.order.externalCreatedAt != null) ...[
+                const SizedBox(height: 2),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.schedule_rounded,
+                      size: 13, color: cs.onSurface.withOpacity(0.55)),
+                  const SizedBox(width: 4),
+                  Text(_fmtOrderTime(widget.order.externalCreatedAt),
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: cs.onSurface.withOpacity(0.65))),
+                ]),
+              ],
+            ]),
+          ),
           if (d.state != null)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -576,64 +646,64 @@ class _OrderDetailSheetState extends ConsumerState<_OrderDetailSheet> {
   }
 
   Widget _infoRow(String label, String value, ColorScheme cs) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(children: [
-          SizedBox(
-              width: 110,
-              child: Text(label,
-                  style: TextStyle(color: cs.onSurface.withOpacity(0.55)))),
-          Expanded(
-              child: Text(value,
-                  style: const TextStyle(fontWeight: FontWeight.w600))),
-        ]),
-      );
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(children: [
+      SizedBox(
+          width: 110,
+          child: Text(label,
+              style: TextStyle(color: cs.onSurface.withOpacity(0.55)))),
+      Expanded(
+          child: Text(value,
+              style: const TextStyle(fontWeight: FontWeight.w600))),
+    ]),
+  );
 
   Widget _itemRow(ExternalOrderItem it, String sym, ColorScheme cs) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-            margin: const EdgeInsets.only(top: 2),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-                color: cs.primary.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(6)),
-            child: Text('${it.quantity}x',
-                style: TextStyle(
-                    color: cs.primary, fontWeight: FontWeight.bold)),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(it.name,
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                if (it.modifiers.isNotEmpty)
-                  Text(it.modifiers.join(', '),
-                      style: TextStyle(
-                          fontSize: 12,
-                          color: cs.onSurface.withOpacity(0.6))),
-                if (it.comment != null)
-                  Text('Ghi chú: ${it.comment}',
-                      style: TextStyle(
-                          fontSize: 12,
-                          fontStyle: FontStyle.italic,
-                          color: cs.onSurface.withOpacity(0.6))),
-                for (final dsc in it.discounts)
-                  Text('🏷 $dsc',
-                      style: const TextStyle(
-                          fontSize: 11, color: Colors.green)),
-              ],
-            ),
-          ),
-          if (it.priceDisplay != null)
-            Text('${it.priceDisplay}$sym',
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Container(
+        margin: const EdgeInsets.only(top: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+            color: cs.primary.withOpacity(0.1),
+            borderRadius: BorderRadius.circular(6)),
+        child: Text('${it.quantity}x',
+            style: TextStyle(
+                color: cs.primary, fontWeight: FontWeight.bold)),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(it.name,
                 style: const TextStyle(fontWeight: FontWeight.w600)),
-        ]),
-      );
+            if (it.modifiers.isNotEmpty)
+              Text(it.modifiers.join(', '),
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: cs.onSurface.withOpacity(0.6))),
+            if (it.comment != null)
+              Text('Ghi chú: ${it.comment}',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontStyle: FontStyle.italic,
+                      color: cs.onSurface.withOpacity(0.6))),
+            for (final dsc in it.discounts)
+              Text('🏷 $dsc',
+                  style: const TextStyle(
+                      fontSize: 11, color: Colors.green)),
+          ],
+        ),
+      ),
+      if (it.priceDisplay != null)
+        Text('${it.priceDisplay}$sym',
+            style: const TextStyle(fontWeight: FontWeight.w600)),
+    ]),
+  );
 
   Widget _moneyRow(String label, String value, ColorScheme cs,
-          {bool bold = false, Color? color}) =>
+      {bool bold = false, Color? color}) =>
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(children: [
@@ -657,4 +727,13 @@ class _OrderDetailSheetState extends ConsumerState<_OrderDetailSheet> {
 String _fmtTime(int? ms) {
   if (ms == null) return '';
   return DateFormat('HH:mm').format(DateTime.fromMillisecondsSinceEpoch(ms));
+}
+
+/// Giờ đặt đơn: "HH:mm" nếu hôm nay, ngược lại "HH:mm dd/MM".
+String _fmtOrderTime(int? ms) {
+  if (ms == null) return '';
+  final d = DateTime.fromMillisecondsSinceEpoch(ms);
+  final now = DateTime.now();
+  final sameDay = d.year == now.year && d.month == now.month && d.day == now.day;
+  return DateFormat(sameDay ? 'HH:mm' : 'HH:mm dd/MM').format(d);
 }

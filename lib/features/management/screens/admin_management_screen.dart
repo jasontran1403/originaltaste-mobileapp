@@ -182,6 +182,10 @@ class _StoreTabState extends State<_StoreTab> {
   final _referralRateCtrl = TextEditingController();
   List<Map<String, dynamic>> _typeRates = [];
 
+  // Phase #26 — Admin cũng có thể set/đổi passcode xóa đơn / xóa batch nhập kho.
+  final _passcodeCtrl = TextEditingController();
+  bool _hasPasscode = false;
+  bool _showPasscode = false;
 
   bool _isLoading = false;
   bool _isSaving  = false;
@@ -194,6 +198,7 @@ class _StoreTabState extends State<_StoreTab> {
     _nameCtrl.dispose(); _addressCtrl.dispose(); _phoneCtrl.dispose();
     _printerCtrl.dispose(); _shopeeCtrl.dispose(); _grabCtrl.dispose();
     _xanhSmCtrl.dispose();
+    _passcodeCtrl.dispose();  // Phase #26
     super.dispose();
   }
 
@@ -216,6 +221,9 @@ class _StoreTabState extends State<_StoreTab> {
           _grabCtrl.text        = ((d['grabRate']   as num?)?.toDouble() ?? 0.0).toString();
           _xanhSmCtrl.text      = ((d['xanhSmRate'] as num?)?.toDouble() ?? 0.0).toString();
           _referralRateCtrl.text = ((d['referralRate'] as num?)?.toDouble() ?? 0.05).toString(); // ← đọc ở đây
+          // Phase #26 — flag từ BE: true = store đã đặt passcode. BE ko trả plaintext.
+          _hasPasscode          = d['hasPasscode'] == true;
+          _passcodeCtrl.text    = '';
         });
       }
 
@@ -241,20 +249,31 @@ class _StoreTabState extends State<_StoreTab> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _isSaving = true);
     try {
+      // Phase #26 — chỉ gửi posPasscode khi user nhập mới; để trống = không đổi.
+      final pc = _passcodeCtrl.text.trim();
+      final body = <String, dynamic>{
+        'name':       _nameCtrl.text.trim(),
+        'address':    _addressCtrl.text.trim(),
+        'phone':      _phoneCtrl.text.trim(),
+        'printerIp':  _printerCtrl.text.trim(),
+        'shopeeRate': double.tryParse(_shopeeCtrl.text) ?? 0.0,
+        'grabRate':   double.tryParse(_grabCtrl.text)   ?? 0.0,
+        'xanhSmRate': double.tryParse(_xanhSmCtrl.text) ?? 0.0,
+        'referralRate': double.tryParse(_referralRateCtrl.text) ?? 0.05,
+      };
+      if (pc.isNotEmpty) body['posPasscode'] = pc;
+
       await DioClient.instance.put(
         '${ApiConstants.adminBase}/store/info',
-        body: {
-          'name':       _nameCtrl.text.trim(),
-          'address':    _addressCtrl.text.trim(),
-          'phone':      _phoneCtrl.text.trim(),
-          'printerIp':  _printerCtrl.text.trim(),
-          'shopeeRate': double.tryParse(_shopeeCtrl.text) ?? 0.0,
-          'grabRate':   double.tryParse(_grabCtrl.text)   ?? 0.0,
-          'xanhSmRate': double.tryParse(_xanhSmCtrl.text) ?? 0.0,
-          'referralRate': double.tryParse(_referralRateCtrl.text) ?? 0.05
-      },
+        body: body,
       );
-      if (mounted) _snack('Đã lưu thông tin store!');
+      if (mounted) {
+        setState(() {
+          if (pc.isNotEmpty) _hasPasscode = true;
+          _passcodeCtrl.clear();
+        });
+        _snack('Đã lưu thông tin store!');
+      }
     } catch (e) {
       if (mounted) _snack('Lỗi lưu: $e', isError: true);
     } finally {
@@ -336,6 +355,78 @@ class _StoreTabState extends State<_StoreTab> {
               hint: '192.168.1.100',
               isDark: isDark, cs: cs, teal: teal, bg: bg, border: border,
               keyboard: TextInputType.number),
+          const SizedBox(height: 24),
+
+          // ── Bảo mật (Phase #26) ──────────────────────────────
+          _sectionLabel('Bảo mật', cs),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: _hasPasscode
+                  ? const Color(0xFF10B981).withOpacity(0.08)
+                  : const Color(0xFFF59E0B).withOpacity(0.08),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: _hasPasscode
+                  ? const Color(0xFF10B981).withOpacity(0.3)
+                  : const Color(0xFFF59E0B).withOpacity(0.3)),
+            ),
+            child: Row(children: [
+              Icon(
+                _hasPasscode ? Icons.lock_rounded : Icons.lock_open_rounded,
+                color: _hasPasscode ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
+                size: 18,
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Text(
+                _hasPasscode
+                    ? 'Store đã đặt passcode xóa đơn / xóa lần nhập kho.'
+                    : 'Store CHƯA đặt passcode — POS sẽ bị chặn khi xóa đơn hoặc xóa lần nhập kho tới khi bạn đặt.',
+                style: TextStyle(fontSize: 12, color: cs.onSurface.withOpacity(0.8)),
+              )),
+            ]),
+          ),
+          const SizedBox(height: 10),
+          TextFormField(
+            controller: _passcodeCtrl,
+            obscureText: !_showPasscode,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            style: TextStyle(fontSize: 14,
+                color: isDark ? Colors.white : const Color(0xFF0F172A)),
+            decoration: InputDecoration(
+              labelText: _hasPasscode
+                  ? 'Đổi passcode (6 chữ số)'
+                  : 'Đặt passcode mới (6 chữ số)',
+              helperText: 'Để trống nếu không muốn thay đổi',
+              counterText: '',
+              prefixIcon: Icon(Icons.pin_rounded, size: 18, color: teal.withOpacity(0.7)),
+              suffixIcon: IconButton(
+                icon: Icon(
+                    _showPasscode ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                    size: 18),
+                onPressed: () => setState(() => _showPasscode = !_showPasscode),
+              ),
+              filled: true, fillColor: bg,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: border)),
+              enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: border)),
+              focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: teal, width: 1.5)),
+              labelStyle: TextStyle(fontSize: 13, color: cs.onSurface.withOpacity(0.5)),
+              helperStyle: TextStyle(fontSize: 11, color: cs.onSurface.withOpacity(0.4)),
+            ),
+            validator: (v) {
+              if (v == null || v.isEmpty) return null;
+              if (!RegExp(r'^\d{6}$').hasMatch(v)) return 'Phải là 6 chữ số';
+              return null;
+            },
+          ),
           const SizedBox(height: 24),
 
           // ── Phí sàn ──────────────────────────────────────────
@@ -499,6 +590,10 @@ class _AdminProductTabState extends State<_AdminProductTab> {
   bool   _loading = true;
   String _search  = '';
 
+  // Phase #7 (Item 7) — ScrollController để preserve scroll position khi reload
+  // sản phẩm sau lưu/sửa (không nhảy về đầu list).
+  final ScrollController _listScrollCtrl = ScrollController();
+
   Color get _surface => Theme.of(context).brightness == Brightness.dark
       ? const Color(0xFF1E293B) : Colors.white;
   Color get _divider => Theme.of(context).brightness == Brightness.dark
@@ -509,12 +604,26 @@ class _AdminProductTabState extends State<_AdminProductTab> {
   @override
   void initState() { super.initState(); _loadCats(); }
 
+  @override
+  void dispose() {
+    _listScrollCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadCats() async {
     try {
       final list = await AdminService.instance.getCategories(includeDefault: true);
       if (mounted && list.isNotEmpty) {
-        setState(() { _cats = list; _selCat = list.first; });
-        await _loadProducts(list.first.id);
+        // Phase #7 (Item 7) — Giữ nguyên _selCat đã chọn (nếu vẫn tồn tại trong
+        // list mới), tránh reset về category đầu tiên khi user vừa sửa sản phẩm.
+        final currentId = _selCat?.id;
+        final preserved = currentId == null
+            ? null
+            : list.where((c) => c.id == currentId).cast<PosCategoryModel?>()
+            .firstWhere((_) => true, orElse: () => null);
+        final target = preserved ?? list.first;
+        setState(() { _cats = list; _selCat = target; });
+        await _loadProducts(target.id);
       }
     } catch (_) {
     } finally {
@@ -523,6 +632,10 @@ class _AdminProductTabState extends State<_AdminProductTab> {
   }
 
   Future<void> _loadProducts(int catId) async {
+    // Phase #7 (Item 7) — Giữ scroll position giữa các lần reload.
+    final preservedOffset =
+    _listScrollCtrl.hasClients ? _listScrollCtrl.offset : 0.0;
+
     setState(() => _loading = true);
     try {
       final list = await AdminService.instance.getProducts(categoryId: catId);
@@ -530,6 +643,11 @@ class _AdminProductTabState extends State<_AdminProductTab> {
     } catch (_) {
     } finally {
       if (mounted) setState(() => _loading = false);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_listScrollCtrl.hasClients || preservedOffset <= 0) return;
+        final max = _listScrollCtrl.position.maxScrollExtent;
+        _listScrollCtrl.jumpTo(preservedOffset.clamp(0.0, max));
+      });
     }
   }
 
@@ -610,6 +728,8 @@ class _AdminProductTabState extends State<_AdminProductTab> {
             : RefreshIndicator(
           onRefresh: _loadCats, color: cs.primary,
           child: ListView.builder(
+            // Phase #7 (Item 7) — ScrollController để giữ scroll position
+            controller: _listScrollCtrl,
             padding: EdgeInsets.fromLTRB(16, 8, 16, bottom + 20),
             itemCount: _filtered.length,
             itemBuilder: (_, i) {
@@ -642,7 +762,9 @@ class _AdminProductTabState extends State<_AdminProductTab> {
     if (!mounted) return;
     final saved = await PosProductFormSheet.show(
         context, product: p, categories: _cats, ingredients: ings, useAdminApi: true);
-    if (saved) _loadCats();
+    // Phase #7 (Item 7) — CHỈ reload products của category hiện tại
+    // (KHÔNG _loadCats() → tránh reset _selCat về first + đổi tab).
+    if (saved && _selCat != null) await _loadProducts(_selCat!.id);
   }
 
   Future<void> _delete(PosProductModel p) async {

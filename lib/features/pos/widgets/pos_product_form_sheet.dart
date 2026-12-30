@@ -7,6 +7,7 @@
 
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';   // 2026-12-30 (ý #4): input formatter VAT tự do
 
 import 'package:originaltaste/services/pos_service.dart';
 import 'package:originaltaste/data/models/pos/pos_product_model.dart';
@@ -72,15 +73,9 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
   File? _imgFile;
   String? _existingImageUrl;
 
-  // VAT
+  // VAT — 2026-12-30 (ý #4): nhập tự do 0..15%, bỏ các mốc cố định 0/8/10/12.
   double _vat = 0;
-  static const _vatOptions = [
-    {'label': '0% - Không chịu thuế', 'value': 0.0},
-    {'label': '5%', 'value': 5.0},
-    {'label': '8%', 'value': 8.0},
-    {'label': '10%', 'value': 10.0},
-    {'label': '12%', 'value': 12.0},
-  ];
+  final _vatCtrl = TextEditingController(text: '0');
 
   // Category
   PosCategoryModel? _selCat;
@@ -113,6 +108,7 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
       _priceCtrl.text = p.basePrice.toStringAsFixed(0);
       _existingImageUrl = p.imageUrl;
       _vat = (p.vatPercent ?? 0).toDouble();
+      _vatCtrl.text = _vat.toStringAsFixed(0);
       _selCat = widget.categories.where((c) => c.id == p.categoryId).firstOrNull;
 
       // App sales
@@ -148,6 +144,7 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
     _skuCtrl.dispose();
     _descCtrl.dispose();
     _priceCtrl.dispose();
+    _vatCtrl.dispose();
     _shopeePriceCtrl.dispose();
     _grabPriceCtrl.dispose();
     _xanhSmPriceCtrl.dispose();
@@ -185,7 +182,8 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
         'sku':         _skuCtrl.text.trim(),
         'description': _descCtrl.text.trim(),
         'basePrice':   double.tryParse(_priceCtrl.text) ?? 0,
-        'vatPercent':  _vat,
+        // 2026-12-30 (ý #4): đọc trực tiếp từ ô nhập, clamp 0..15.
+        'vatPercent':  (int.tryParse(_vatCtrl.text.trim()) ?? 0).clamp(0, 15),
         'categoryId':  _selCat!.id,
         'isShopeeFood': _sellShopee,
         'isGrabFood':   _sellGrab,
@@ -218,43 +216,49 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
             : await PosService.instance.createProduct(body);
       }
 
-      // Variants — cũng switch service
+      // Phase #7 (Bug A fix) — chạy variant/addon/delete SONG SONG thay vì tuần tự.
+      // Trước đây N variant × M addon × K delete = N+M+K request tuần tự, mỗi
+      // request BE còn trigger sync menu store 6→9 → lag cả chục giây khi product
+      // có nhiều variant. Future.wait giảm wall-clock về ~1 request duy nhất.
+      final List<Future<void>> tasks = [];
+
       for (final vg in _variantGroups) {
         final vBody = vg.toBody(productId: saved.id);
         if (vg.existingId != null) {
-          widget.useAdminApi
-              ? await AdminService.instance.updateVariant(
-              vg.existingId!, vBody)
-              : await PosService.instance.updateVariant(
-              vg.existingId!, vBody);
+          tasks.add(widget.useAdminApi
+              ? AdminService.instance.updateVariant(vg.existingId!, vBody)
+              .then((_) {})
+              : PosService.instance.updateVariant(vg.existingId!, vBody)
+              .then((_) {}));
         } else {
-          widget.useAdminApi
-              ? await AdminService.instance.createVariant(vBody)
-              : await PosService.instance.createVariant(vBody);
+          tasks.add(widget.useAdminApi
+              ? AdminService.instance.createVariant(vBody).then((_) {})
+              : PosService.instance.createVariant(vBody).then((_) {}));
         }
       }
 
       for (final ag in _addonGroups) {
         final aBody = ag.toBody(productId: saved.id);
         if (ag.existingId != null) {
-          widget.useAdminApi
-              ? await AdminService.instance.updateVariant(
-              ag.existingId!, aBody)
-              : await PosService.instance.updateVariant(
-              ag.existingId!, aBody);
+          tasks.add(widget.useAdminApi
+              ? AdminService.instance.updateVariant(ag.existingId!, aBody)
+              .then((_) {})
+              : PosService.instance.updateVariant(ag.existingId!, aBody)
+              .then((_) {}));
         } else {
-          widget.useAdminApi
-              ? await AdminService.instance.createVariant(aBody)
-              : await PosService.instance.createVariant(aBody);
+          tasks.add(widget.useAdminApi
+              ? AdminService.instance.createVariant(aBody).then((_) {})
+              : PosService.instance.createVariant(aBody).then((_) {}));
         }
       }
 
-      // ← THÊM: xóa những nhóm đã bị gỡ khỏi UI
       for (final id in _deletedVariantIds) {
-        widget.useAdminApi
-            ? await AdminService.instance.deleteVariant(id)
-            : await PosService.instance.deleteVariant(id);
+        tasks.add(widget.useAdminApi
+            ? AdminService.instance.deleteVariant(id).then((_) {})
+            : PosService.instance.deleteVariant(id).then((_) {}));
       }
+
+      await Future.wait(tasks);
 
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -354,12 +358,11 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
                 ),
                 const SizedBox(height: 14),
 
-                // ── VAT ───────────────────────────────────────────
-                _VatDropdown(
-                  value: _vat,
+                // ── VAT (nhập tự do 0..15%) ───────────────────────
+                _VatFreeField(
+                  controller: _vatCtrl,
                   isDark: isDark,
-                  options: _vatOptions,
-                  onChanged: (v) => setState(() => _vat = v),
+                  onChanged: (v) => _vat = v,
                 ),
                 const SizedBox(height: 14),
 
@@ -401,6 +404,10 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
                       ingredients: widget.ingredients,
                       isDark: isDark,
                       isAddon: false,
+                      isCombo: _selCat?.isCombo ?? false,
+                      sellShopee: _sellShopee,
+                      sellGrab: _sellGrab,
+                      sellXanhSm: _sellXanhSm,
                     );
                     if (draft != null) setState(() => _variantGroups.add(draft));
                   },
@@ -410,6 +417,10 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
                       ingredients: widget.ingredients,
                       isDark: isDark,
                       isAddon: false,
+                      isCombo: _selCat?.isCombo ?? false,
+                      sellShopee: _sellShopee,
+                      sellGrab: _sellGrab,
+                      sellXanhSm: _sellXanhSm,
                       existing: _variantGroups[i],
                     );
                     if (updated != null) {
@@ -483,26 +494,31 @@ class _PosProductFormSheetState extends State<PosProductFormSheet> {
 // Các sub-widget giữ nguyên như code gốc của bạn
 // (chỉ cần đảm bảo _VariantGroupsSection và _AddonGroupsSection nhận đúng type List<VariantGroupDraft> và List<AddonGroupDraft>)
 
-class _VatDropdown extends StatelessWidget {
-  final double value;
+/// 2026-12-30 (ý #4) — Ô nhập VAT TỰ DO 0..15% (bỏ dropdown mốc cố định).
+/// Nhập số nguyên, tự clamp về [0,15]. onChanged trả double để tương thích
+/// biến `_vat` hiện có.
+class _VatFreeField extends StatelessWidget {
+  final TextEditingController controller;
   final bool isDark;
-  final List<Map<String, Object>> options;
   final ValueChanged<double> onChanged;
 
-  const _VatDropdown({
-    required this.value,
+  const _VatFreeField({
+    required this.controller,
     required this.isDark,
-    required this.options,
     required this.onChanged,
   });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return DropdownButtonFormField<double>(
-      value: value,
+    return TextFormField(
+      controller: controller,
+      keyboardType: const TextInputType.numberWithOptions(decimal: false),
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      style: TextStyle(fontSize: 14, color: posTxtPri(isDark)),
       decoration: InputDecoration(
-        labelText: 'Thuế VAT (%)',
+        labelText: 'Thuế VAT (%) — nhập 0 đến 15',
+        hintText: 'VD: 8',
         filled: true,
         fillColor: posBg(isDark),
         border: OutlineInputBorder(
@@ -520,17 +536,17 @@ class _VatDropdown extends StatelessWidget {
         labelStyle: TextStyle(fontSize: 13, color: posTxtSec(isDark)),
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       ),
-      style: TextStyle(fontSize: 14, color: posTxtPri(isDark)),
-      dropdownColor: posSurface(isDark),
-      items: options.map((o) => DropdownMenuItem<double>(
-        value: o['value'] as double,
-        child: Text(
-          o['label'] as String,
-          style: TextStyle(fontSize: 14, color: posTxtPri(isDark)),
-        ),
-      )).toList(),
+      validator: (v) {
+        final n = int.tryParse((v ?? '').trim());
+        if (n == null) return 'Nhập thuế VAT (0..15)';
+        if (n < 0 || n > 15) return 'VAT chỉ từ 0 đến 15%';
+        return null;
+      },
       onChanged: (v) {
-        if (v != null) onChanged(v);
+        int n = int.tryParse(v.trim()) ?? 0;
+        if (n < 0) n = 0;
+        if (n > 15) n = 15;
+        onChanged(n.toDouble());
       },
     );
   }

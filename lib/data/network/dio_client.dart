@@ -271,8 +271,12 @@ class DioClient {
   }
 
   // ── DELETE ────────────────────────────────────────────────────────────────
+  /// Phase #26 — hỗ trợ thêm `body` (DELETE with body) để gửi passcode
+  /// bảo mật (vd xóa đơn / xóa batch nhập kho). Spring Boot chấp nhận DELETE
+  /// body qua `@RequestBody`; passcode không lộ qua URL/logs.
   Future<ApiResult<T>> delete<T>(
       String path, {
+        Map<String, dynamic>? body,
         bool requireAuth = true,
         T? Function(dynamic)? fromData,
         CancelToken? cancelToken,
@@ -280,6 +284,7 @@ class DioClient {
     try {
       final res = await _dio.delete(
         path,
+        data: body,
         options: Options(extra: {'requireAuth': requireAuth}),
         cancelToken: cancelToken,
       );
@@ -403,12 +408,22 @@ class DioClient {
     }
 
     if (data is Map<String, dynamic>) {
-      final result = ApiResult.fromResponse(
-        json:       data,
-        httpStatus: status ?? 0,
+      // Phase #28 — KHÔNG dùng ApiResult.fromResponse + cast `as ApiResult<T>`
+      // vì fromResponse không có fromData sẽ trả về ApiResult<dynamic>, cast
+      // sang ApiResult<Map<String, dynamic>> hay T khác sẽ throw:
+      //   type 'ApiResult<dynamic>' is not a subtype of 'ApiResult<...>'
+      // Error branch không có data typed (data=null) nên build thẳng
+      // ApiResult<T> với T suy từ callsite — không cần cast.
+      final code    = (data['code'] as int?) ?? status ?? 0;
+      final message = (data['message'] as String?) ?? '';
+      final result = ApiResult<T>(
+        code:       code,
+        message:    message,
+        httpStatus: status,
+        isSuccess:  false,
       );
       if (result.isTokenExpired) _handleTokenExpired();
-      return result as ApiResult<T>;
+      return result;
     }
 
     return ApiResult.localError('Lỗi kết nối: ${e.message}');

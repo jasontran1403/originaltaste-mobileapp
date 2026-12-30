@@ -21,6 +21,10 @@ class _StoreInfoPaneState extends ConsumerState<StoreInfoPane> {
   final _shopeeCtrl   = TextEditingController();
   final _grabCtrl     = TextEditingController();
   final _xanhSmCtrl   = TextEditingController();
+  // Phase 6.2 (Fix #4) — Passcode
+  final _passcodeCtrl = TextEditingController();
+  bool _hasPasscode = false;
+  bool _showPasscode = false;
 
   bool _isLoading = false;
   bool _isSaving  = false;
@@ -41,6 +45,7 @@ class _StoreInfoPaneState extends ConsumerState<StoreInfoPane> {
     _shopeeCtrl.dispose();
     _grabCtrl.dispose();
     _xanhSmCtrl.dispose();
+    _passcodeCtrl.dispose();
     super.dispose();
   }
 
@@ -65,6 +70,8 @@ class _StoreInfoPaneState extends ConsumerState<StoreInfoPane> {
               ((d['grabRate']   as num?)?.toDouble() ?? 0.0).toString();
           _xanhSmCtrl.text  =
               ((d['xanhSmRate'] as num?)?.toDouble() ?? 0.0).toString();
+          _hasPasscode      = d['hasPasscode'] == true;
+          _passcodeCtrl.text = '';   // KHÔNG prefill — BE không trả plaintext
         });
       }
     } catch (e) {
@@ -78,19 +85,29 @@ class _StoreInfoPaneState extends ConsumerState<StoreInfoPane> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _isSaving = true);
     try {
+      final body = <String, dynamic>{
+        'name':       _nameCtrl.text.trim(),
+        'address':    _addressCtrl.text.trim(),
+        'phone':      _phoneCtrl.text.trim(),
+        'printerIp':  _printerCtrl.text.trim(),
+        'shopeeRate': double.tryParse(_shopeeCtrl.text) ?? 0.0,
+        'grabRate':   double.tryParse(_grabCtrl.text)   ?? 0.0,
+        'xanhSmRate': double.tryParse(_xanhSmCtrl.text) ?? 0.0,
+      };
+      // Phase 6.2 — chỉ gửi passcode khi user nhập mới; để trống = không đổi
+      final pc = _passcodeCtrl.text.trim();
+      if (pc.isNotEmpty) body['posPasscode'] = pc;
+
       await DioClient.instance.put(
         '${ApiConstants.posBase}/store/info',
-        body: {
-          'name':       _nameCtrl.text.trim(),
-          'address':    _addressCtrl.text.trim(),
-          'phone':      _phoneCtrl.text.trim(),
-          'printerIp':  _printerCtrl.text.trim(),
-          'shopeeRate': double.tryParse(_shopeeCtrl.text) ?? 0.0,
-          'grabRate':   double.tryParse(_grabCtrl.text)   ?? 0.0,
-          'xanhSmRate': double.tryParse(_xanhSmCtrl.text) ?? 0.0,
-        },
+        body: body,
       );
-      if (mounted) _snack('Đã lưu thông tin store!');
+      if (mounted) {
+        if (pc.isNotEmpty) _hasPasscode = true;
+        _passcodeCtrl.clear();
+        setState(() {});
+        _snack('Đã lưu thông tin store!');
+      }
     } catch (e) {
       if (mounted) _snack('Lỗi lưu: $e', isError: true);
     } finally {
@@ -186,6 +203,62 @@ class _StoreInfoPaneState extends ConsumerState<StoreInfoPane> {
               icon: Icons.print_rounded,
               keyboard: TextInputType.number,
               isDark: isDark, cs: cs, teal: teal,
+            ),
+            const SizedBox(height: 24),
+
+            // ── Bảo mật (Phase 6.2 Fix #4) ────────────────────
+            _sectionLabel('Bảo mật', cs),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: _hasPasscode
+                    ? const Color(0xFF10B981).withOpacity(0.08)
+                    : const Color(0xFFF59E0B).withOpacity(0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: _hasPasscode
+                    ? const Color(0xFF10B981).withOpacity(0.3)
+                    : const Color(0xFFF59E0B).withOpacity(0.3)),
+              ),
+              child: Row(children: [
+                Icon(
+                  _hasPasscode ? Icons.lock_rounded : Icons.lock_open_rounded,
+                  color: _hasPasscode ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
+                  size: 18,
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: Text(
+                  _hasPasscode
+                      ? 'Store đã đặt passcode xóa đơn.'
+                      : 'Store CHƯA đặt passcode — POS sẽ bị chặn xóa đơn tới khi bạn đặt.',
+                  style: TextStyle(fontSize: 12, color: cs.onSurface.withOpacity(0.8)),
+                )),
+              ]),
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _passcodeCtrl,
+              obscureText: !_showPasscode,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              decoration: InputDecoration(
+                labelText: _hasPasscode
+                    ? 'Đổi passcode (6 chữ số)'
+                    : 'Đặt passcode mới (6 chữ số)',
+                helperText: 'Để trống nếu không muốn thay đổi',
+                counterText: '',
+                prefixIcon: const Icon(Icons.pin_rounded),
+                suffixIcon: IconButton(
+                  icon: Icon(_showPasscode ? Icons.visibility_off : Icons.visibility),
+                  onPressed: () => setState(() => _showPasscode = !_showPasscode),
+                ),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              validator: (v) {
+                if (v == null || v.isEmpty) return null;
+                if (!RegExp(r'^\d{6}$').hasMatch(v)) return 'Phải là 6 chữ số';
+                return null;
+              },
             ),
             const SizedBox(height: 24),
 

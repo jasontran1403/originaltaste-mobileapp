@@ -31,7 +31,69 @@ class _PosVariantModalState extends State<PosVariantModal> {
   final Map<int, Map<int, int>> _selections = {};
   // addonGroup variantId → {addonId → qty}
   final Map<int, Map<int, int>> _addons = {};
+
+  // Phase #23 — variantId → selected templateIds (chỉ dùng cho multi-template)
+  final Map<int, Set<int>> _selectedTemplates = {};
+
   final _noteCtrl = TextEditingController();
+
+  // ── Helper detect multi-template ───────────────────────────────────────
+  // Variant có >1 templateId distinct → render Option A (radio template).
+  bool _isMultiTemplate(PosVariantModel v) {
+    final tplIds = v.ingredients
+        .map((i) => i.templateId)
+        .where((id) => id != null)
+        .toSet();
+    return tplIds.length > 1;
+  }
+
+  /// Set ingredientId là shared (xuất hiện ở >1 template).
+  Set<int> _sharedIngredientIds(PosVariantModel v) {
+    final count = <int, Set<int?>>{};
+    for (final ing in v.ingredients) {
+      count.putIfAbsent(ing.ingredientId, () => <int?>{}).add(ing.templateId);
+    }
+    return count.entries
+        .where((e) => e.value.length > 1)
+        .map((e) => e.key)
+        .toSet();
+  }
+
+  /// Map templateId → list of UNIQUE ingredients (không shared) của template đó.
+  Map<int, List<PosVariantIngredientModel>> _uniqueByTemplate(
+      PosVariantModel v, Set<int> sharedIds) {
+    final out = <int, List<PosVariantIngredientModel>>{};
+    for (final ing in v.ingredients) {
+      if (ing.templateId == null) continue;
+      if (sharedIds.contains(ing.ingredientId)) continue;
+      out.putIfAbsent(ing.templateId!, () => []).add(ing);
+    }
+    return out;
+  }
+
+  /// List tên template theo thứ tự xuất hiện (dedup, giữ order).
+  List<_TemplateInfo> _templates(PosVariantModel v) {
+    final seen = <int>{};
+    final out = <_TemplateInfo>[];
+    for (final ing in v.ingredients) {
+      if (ing.templateId == null) continue;
+      if (seen.add(ing.templateId!)) {
+        // Lấy tên: comboInvoiceGroup (= tên template cho GROUP) hoặc ingredientName fallback
+        final name = (ing.comboInvoiceGroup != null &&
+            ing.comboInvoiceGroup!.trim().isNotEmpty)
+            ? ing.comboInvoiceGroup!.trim()
+            : 'Template ${ing.templateId}';
+        out.add(_TemplateInfo(id: ing.templateId!, name: name));
+      }
+    }
+    return out;
+  }
+
+  // Phase #23.7 — Rule đơn giản:
+  //  - Variant có ≥2 templates (luôn là GROUP vì rule "1 variant max 1 POOL")
+  //    → radio chọn 1 template duy nhất (GROUP tự auto-select all members).
+  //  - 1 variant chỉ có 1 template → không gọi vào _MultiTemplateGroup
+  //    (POOL/GROUP đơn lẻ render qua _VariantGroup hoặc logic standard).
 
   @override
   void initState() {
@@ -48,28 +110,70 @@ class _PosVariantModalState extends State<PosVariantModal> {
 
     // TỰ ĐỘNG PHÂN PHỐI cho các nhóm bắt buộc hoặc full-auto
     for (final v in widget.product.variants.where((v) => !v.isAddonGroup)) {
-      if (v.minSelect > 0) {  // Chỉ phân phối cho nhóm bắt buộc
+      if (_isMultiTemplate(v)) {
+        // Multi-template: default chọn template đầu tiên (nếu minSelect > 0)
+        if (v.minSelect > 0) {
+          final tpls = _templates(v);
+          if (tpls.isNotEmpty) {
+            _selectedTemplates[v.id] = {tpls.first.id};
+            _applyTemplateSelection(v);
+          }
+        } else {
+          _selectedTemplates[v.id] = {};
+        }
+      } else if (v.minSelect > 0) {
         _selections[v.id] = _autoDistributeIngredients(v);
       }
     }
   }
 
+  /// Phase #23 — Tính lại _selections theo _selectedTemplates (multi-template).
+  /// Shared NL: luôn qty=1 (dù chọn template nào cũng có).
+  /// Unique NL: qty=1 chỉ cho templates trong _selectedTemplates.
+  void _applyTemplateSelection(PosVariantModel v) {
+    final shared = _sharedIngredientIds(v);
+    final uniq = _uniqueByTemplate(v, shared);
+    final picked = _selectedTemplates[v.id] ?? const <int>{};
+
+    final sel = <int, int>{};
+    // Shared NL
+    if (picked.isNotEmpty) {
+      for (final id in shared) {
+        sel[id] = 1;
+      }
+    }
+    // Unique NL của templates được pick
+    for (final tplId in picked) {
+      final ings = uniq[tplId] ?? const [];
+      for (final ing in ings) {
+        sel[ing.ingredientId] = 1;
+      }
+    }
+    _selections[v.id] = sel;
+  }
+
   Map<int, int> _autoDistributeIngredients(PosVariantModel v) {
-    final result    = <int, int>{};
+    final result = <int, int>{};
     if (v.ingredients.isEmpty) return result;
 
     // Số lượng cần chọn: minSelect (bằng maxSelect khi cố định).
     int remaining = v.minSelect > 0 ? v.minSelect : v.maxSelect;
     if (remaining <= 0) return result;
 
-    // Dồn theo THỨ TỰ nguyên liệu (displayOrder): tối đa vào NL đầu tiên trước
-    // (giới hạn bởi maxSelectableCount), hết mới sang NL kế — KHÔNG chia đều.
+    // Phase #23.1 — allowRepeat=false → mỗi NL tối đa 1 (chọn phân biệt),
+    // dù maxSelectableCount có > 1 (vd POOL maxSelect=2) cũng không gộp 2 vào 1 NL.
+    // Trước đây logic greedy dồn NL đầu tiên → sinh qty>1 → BE line 1641 chặn
+    // "Nguyên liệu chỉ được chọn 1 lần" cho variant allowRepeat=0.
+    final allowRepeat = v.allowRepeat == true;
+
+    // Dồn theo THỨ TỰ nguyên liệu (displayOrder).
     final ings = [...v.ingredients]
       ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
 
     for (final ing in ings) {
       if (remaining <= 0) break;
-      final cap  = ing.maxSelectableCount ?? 1;
+      final capFromModel = ing.maxSelectableCount ?? 1;
+      final cap = allowRepeat ? capFromModel : 1;
       final give = remaining < cap ? remaining : cap;
       if (give > 0) result[ing.ingredientId] = give;
       remaining -= give;
@@ -85,15 +189,26 @@ class _PosVariantModalState extends State<PosVariantModal> {
 
   bool get _isValid {
     for (final v in widget.product.variants.where((v) => !v.isAddonGroup)) {
-      final sel = _selections[v.id] ?? {};
-      final total = sel.values.fold(0, (s, x) => s + x);
-      if (total < v.minSelect) return false;
+      if (_isMultiTemplate(v)) {
+        // Phase #23.7 — Multi-template luôn radio: phải chọn đúng 1 template.
+        final picked = _selectedTemplates[v.id]?.length ?? 0;
+        if (picked != 1) return false;
+      } else {
+        final sel = _selections[v.id] ?? {};
+        final total = sel.values.fold(0, (s, x) => s + x);
+        if (total < v.minSelect) return false;
+      }
     }
     return true;
   }
 
   String? _groupError(PosVariantModel v) {
     if (v.isAddonGroup) return null;
+    if (_isMultiTemplate(v)) {
+      final picked = _selectedTemplates[v.id]?.length ?? 0;
+      if (picked != 1) return 'Chọn 1 loại';
+      return null;
+    }
     final sel = _selections[v.id] ?? {};
     final total = sel.values.fold(0, (s, x) => s + x);
     if (total < v.minSelect) {
@@ -109,11 +224,11 @@ class _PosVariantModalState extends State<PosVariantModal> {
     // ── Variant groups (không phải addon) ────────────────────
     for (final v in widget.product.variants.where((v) => !v.isAddonGroup)) {
       result.add(VariantGroupSelection(
-        variantId:           v.id,
-        groupName:           v.groupName,
-        isAddonGroup:        false,
+        variantId: v.id,
+        groupName: v.groupName,
+        isAddonGroup: false,
         selectedIngredients: Map.from(_selections[v.id] ?? {}),
-        addonItems:          null,
+        addonItems: null,
       ));
     }
 
@@ -121,34 +236,31 @@ class _PosVariantModalState extends State<PosVariantModal> {
     for (final v in widget.product.variants.where((v) => v.isAddonGroup)) {
       final addonMap = _addons[v.id] ?? {};
 
-      // Build AddonItem list từ selectedIngredients + addonPrice từ model
       final addonItems = addonMap.entries
           .where((e) => e.value > 0)
           .map((e) {
-        final ingId  = e.key;
-        final qty    = e.value;
-        // Tìm ingredient model để lấy addonPrice
+        final ingId = e.key;
+        final qty = e.value;
         final ingModel = v.ingredients
             .where((i) => i.ingredientId == ingId)
             .firstOrNull;
-        // Lấy giá theo ĐÚNG kênh bán đang chọn
         final addonPrice = ingModel?.priceFor(widget.platform) ?? 0.0;
         return AddonItem(
-          ingredientId:          ingId,
-          ingredientName:        ingModel?.ingredientName ?? 'Addon #$ingId',
-          baseAddonPrice:        addonPrice,
-          discountedAddonPrice:  addonPrice, // không discount addon
-          quantity:              qty,
+          ingredientId: ingId,
+          ingredientName: ingModel?.ingredientName ?? 'Addon #$ingId',
+          baseAddonPrice: addonPrice,
+          discountedAddonPrice: addonPrice,
+          quantity: qty,
         );
       })
           .toList();
 
       result.add(VariantGroupSelection(
-        variantId:           v.id,
-        groupName:           v.groupName,
-        isAddonGroup:        true,
-        selectedIngredients: Map<int,int>.from(addonMap),
-        addonItems:          addonItems.isEmpty ? null : addonItems,
+        variantId: v.id,
+        groupName: v.groupName,
+        isAddonGroup: true,
+        selectedIngredients: Map<int, int>.from(addonMap),
+        addonItems: addonItems.isEmpty ? null : addonItems,
       ));
     }
 
@@ -173,11 +285,11 @@ class _PosVariantModalState extends State<PosVariantModal> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Handle
           Center(
             child: Container(
               margin: const EdgeInsets.only(top: 10),
-              width: 40, height: 4,
+              width: 40,
+              height: 4,
               decoration: BoxDecoration(
                 color: cs.onSurface.withOpacity(0.2),
                 borderRadius: BorderRadius.circular(2),
@@ -209,7 +321,6 @@ class _PosVariantModalState extends State<PosVariantModal> {
 
           const Divider(height: 1),
 
-          // Scrollable groups
           Flexible(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(12),
@@ -217,49 +328,71 @@ class _PosVariantModalState extends State<PosVariantModal> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // Regular variant groups
-                  ...widget.product.variants
-                      .where((v) => !v.isAddonGroup)
-                      .map((v) => _VariantGroup(
-                            variant: v,
-                            selections: _selections[v.id] ?? {},
-                            error: _groupError(v),
-                            onChanged: (ingId, delta) {
-                              setState(() {
-                                final sel = _selections[v.id]!;
-                                final cur = sel[ingId] ?? 0;
-                                final next = (cur + delta).clamp(0, 999);
-                                final total = sel.values.fold(0, (s, x) => s + x) + delta;
-                                if (delta > 0 && total > v.maxSelect) return;
-                                if (next <= 0) {
-                                  sel.remove(ingId);
-                                } else {
-                                  sel[ingId] = next;
-                                }
-                              });
-                            },
-                          )),
+                  ...widget.product.variants.where((v) => !v.isAddonGroup).map(
+                        (v) {
+                      if (_isMultiTemplate(v)) {
+                        // Phase #23 — Option A: compact radio template
+                        return _MultiTemplateGroup(
+                          variant: v,
+                          shared: _sharedIngredientIds(v),
+                          uniqByTemplate: _uniqueByTemplate(v,
+                              _sharedIngredientIds(v)),
+                          templates: _templates(v),
+                          pickedTemplates: _selectedTemplates[v.id] ??
+                              const <int>{},
+                          error: _groupError(v),
+                          onPick: (tplId) {
+                            // Phase #23.7 — Multi-template luôn radio: replace.
+                            setState(() {
+                              _selectedTemplates[v.id] = {tplId};
+                              _applyTemplateSelection(v);
+                            });
+                          },
+                        );
+                      }
+                      return _VariantGroup(
+                        variant: v,
+                        selections: _selections[v.id] ?? {},
+                        error: _groupError(v),
+                        onChanged: (ingId, delta) {
+                          setState(() {
+                            final sel = _selections[v.id]!;
+                            final cur = sel[ingId] ?? 0;
+                            final next = (cur + delta).clamp(0, 999);
+                            final total = sel.values.fold(0, (s, x) => s + x) +
+                                delta;
+                            if (delta > 0 && total > v.maxSelect) return;
+                            if (next <= 0) {
+                              sel.remove(ingId);
+                            } else {
+                              sel[ingId] = next;
+                            }
+                          });
+                        },
+                      );
+                    },
+                  ),
 
                   // Addon groups
                   ...widget.product.variants
                       .where((v) => v.isAddonGroup)
                       .map((v) => _AddonGroup(
-                            variant: v,
-                            selections: _addons[v.id] ?? {},
-                            onChanged: (addonId, delta) {
-                              setState(() {
-                                final sel = _addons[v.id]!;
-                                final cur = sel[addonId] ?? 0;
-                                final next = (cur + delta).clamp(0, 999);
-                                if (next <= 0) {
-                                  sel.remove(addonId);
-                                } else {
-                                  sel[addonId] = next;
-                                }
-                              });
-                            },
-                          )),
+                    variant: v,
+                    selections: _addons[v.id] ?? {},
+                    onChanged: (addonId, delta) {
+                      setState(() {
+                        final sel = _addons[v.id]!;
+                        final cur = sel[addonId] ?? 0;
+                        final next = (cur + delta).clamp(0, 999);
+                        if (next <= 0) {
+                          sel.remove(addonId);
+                        } else {
+                          sel[addonId] = next;
+                        }
+                      });
+                    },
+                  )),
 
-                  // Note
                   const SizedBox(height: 12),
                   Text('Ghi chú',
                       style: TextStyle(
@@ -281,13 +414,12 @@ class _PosVariantModalState extends State<PosVariantModal> {
                     ),
                   ),
 
-                  const SizedBox(height: 80), // space for button
+                  const SizedBox(height: 80),
                 ],
               ),
             ),
           ),
 
-          // Confirm button
           Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 52),
             decoration: BoxDecoration(
@@ -299,8 +431,7 @@ class _PosVariantModalState extends State<PosVariantModal> {
               height: 48,
               child: FilledButton.icon(
                 label: const Text('Xác nhận',
-                    style: TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.bold)),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                 onPressed: _isValid ? _confirm : null,
                 style: FilledButton.styleFrom(
                   shape: RoundedRectangleBorder(
@@ -315,14 +446,15 @@ class _PosVariantModalState extends State<PosVariantModal> {
   }
 
   Widget _imgFallback(ColorScheme cs) => Container(
-        width: 72, height: 72,
-        decoration: BoxDecoration(
-          color: cs.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(Icons.fastfood,
-            color: cs.onSurface.withOpacity(0.3), size: 32),
-      );
+    width: 72,
+    height: 72,
+    decoration: BoxDecoration(
+      color: cs.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Icon(Icons.fastfood,
+        color: cs.onSurface.withOpacity(0.3), size: 32),
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -338,7 +470,7 @@ class _PriceRow extends StatelessWidget {
   String _fmt(double v) => v
       .toStringAsFixed(0)
       .replaceAllMapped(
-          RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
+      RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
 
   @override
   Widget build(BuildContext context) {
@@ -373,7 +505,7 @@ class _PriceRow extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Regular Variant Group
+// Regular Variant Group (single template or no template)
 // ─────────────────────────────────────────────────────────────
 
 class _VariantGroup extends StatelessWidget {
@@ -400,8 +532,7 @@ class _VariantGroup extends StatelessWidget {
         Row(children: [
           Expanded(
             child: Text(variant.groupName,
-                style: const TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.bold)),
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
           ),
           Text(
             '$total / ${variant.maxSelect}',
@@ -414,39 +545,232 @@ class _VariantGroup extends StatelessWidget {
         ]),
         Text(
           'Chọn ${variant.minSelect}–${variant.maxSelect}',
-          style: TextStyle(
-              fontSize: 11, color: cs.onSurface.withOpacity(0.45)),
+          style: TextStyle(fontSize: 11, color: cs.onSurface.withOpacity(0.45)),
         ),
         if (error != null) ...[
           const SizedBox(height: 2),
-          Text(error!,
-              style: TextStyle(fontSize: 11, color: cs.error)),
+          Text(error!, style: TextStyle(fontSize: 11, color: cs.error)),
         ],
         const SizedBox(height: 8),
         ...variant.ingredients.map((ing) {
-          final qty        = selections[ing.ingredientId] ?? 0;
+          final qty = selections[ing.ingredientId] ?? 0;
           final maxReached = total >= variant.maxSelect;
           final canIncrement = !maxReached || qty > 0;
 
-          // Cap mỗi nguyên liệu:
-          //  - allowRepeat=true  → theo maxSelectableCount riêng của từng NL
-          //    (tổng vẫn bị chặn bởi maxSelect ở handler onChanged)
-          //  - allowRepeat=false → mỗi NL tối đa 1 (chọn phân biệt)
           final maxIng = variant.allowRepeat == true
               ? (ing.maxSelectableCount ?? 1)
               : 1;
 
           return _IngredientRow(
-            name:        ing.ingredientName,
-            qty:         qty,
-            maxReached:  maxReached && qty == 0,
-            maxForIng:   maxIng,
+            name: ing.ingredientName,
+            qty: qty,
+            maxReached: maxReached && qty == 0,
+            maxForIng: maxIng,
             onIncrement: canIncrement ? () => onChanged(ing.ingredientId, 1) : null,
             onDecrement: qty > 0 ? () => onChanged(ing.ingredientId, -1) : null,
           );
         }),
         const SizedBox(height: 16),
       ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Phase #23 — Multi-Template Variant Group (Option A: compact radio)
+// ─────────────────────────────────────────────────────────────
+
+class _TemplateInfo {
+  final int id;
+  final String name;
+  _TemplateInfo({required this.id, required this.name});
+}
+
+class _MultiTemplateGroup extends StatelessWidget {
+  final PosVariantModel variant;
+  final Set<int> shared;
+  final Map<int, List<PosVariantIngredientModel>> uniqByTemplate;
+  final List<_TemplateInfo> templates;
+  final Set<int> pickedTemplates;
+  final String? error;
+  final void Function(int tplId) onPick;
+
+  const _MultiTemplateGroup({
+    required this.variant,
+    required this.shared,
+    required this.uniqByTemplate,
+    required this.templates,
+    required this.pickedTemplates,
+    required this.onPick,
+    this.error,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    // Phase #23.7 — Multi-template luôn radio (chọn đúng 1 loại), vì GROUP
+    // auto chọn tất cả members của template đã pick.
+    const isRadio = true;
+    final sharedIngs = <PosVariantIngredientModel>[];
+    // Lấy 1 copy đầu tiên của mỗi shared NL để hiện tên
+    final seen = <int>{};
+    for (final ing in variant.ingredients) {
+      if (shared.contains(ing.ingredientId) && seen.add(ing.ingredientId)) {
+        sharedIngs.add(ing);
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(children: [
+          Expanded(
+            child: Text(variant.groupName,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+          ),
+          Text(
+            '${pickedTemplates.length} / 1',
+            style: TextStyle(
+                fontSize: 12,
+                color: pickedTemplates.isEmpty
+                    ? cs.error
+                    : cs.onSurface.withOpacity(0.5)),
+          ),
+        ]),
+        Text(
+          'Chọn 1 loại',
+          style: TextStyle(fontSize: 11, color: cs.onSurface.withOpacity(0.45)),
+        ),
+        if (error != null) ...[
+          const SizedBox(height: 2),
+          Text(error!, style: TextStyle(fontSize: 11, color: cs.error)),
+        ],
+        const SizedBox(height: 8),
+
+        // Shared ingredients (luôn có, locked)
+        if (sharedIngs.isNotEmpty) ...[
+          ...sharedIngs.map((ing) => _SharedIngredientRow(name: ing.ingredientName)),
+          const SizedBox(height: 6),
+        ],
+
+        // Template options (radio hoặc multi)
+        ...templates.map((tpl) {
+          final picked = pickedTemplates.contains(tpl.id);
+          final uniq = uniqByTemplate[tpl.id] ?? const [];
+          final subtitle = uniq.isEmpty
+              ? null
+              : uniq.map((i) => i.ingredientName).join(', ');
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: InkWell(
+              onTap: () => onPick(tpl.id),
+              borderRadius: BorderRadius.circular(10),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: picked
+                      ? cs.primaryContainer.withOpacity(0.4)
+                      : cs.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: picked ? cs.primary : cs.onSurface.withOpacity(0.1),
+                    width: picked ? 1.5 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      isRadio
+                          ? (picked
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked)
+                          : (picked
+                          ? Icons.check_box
+                          : Icons.check_box_outline_blank),
+                      size: 20,
+                      color: picked ? cs.primary : cs.onSurface.withOpacity(0.5),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(tpl.name,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: picked ? FontWeight.bold : FontWeight.w500,
+                                color: cs.onSurface,
+                              )),
+                          if (subtitle != null) ...[
+                            const SizedBox(height: 2),
+                            Text(subtitle,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: cs.onSurface.withOpacity(0.55),
+                                )),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }),
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+}
+
+/// Shared NL hiển thị locked ×1 — không có counter, không toggle.
+class _SharedIngredientRow extends StatelessWidget {
+  final String name;
+  const _SharedIngredientRow({required this.name});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: cs.primaryContainer.withOpacity(0.25),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+              color: cs.primary.withOpacity(0.35), width: 1),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.check_circle, size: 16, color: cs.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(name,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: cs.onSurface,
+                  )),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: cs.primary.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text('Dùng chung',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: cs.primary,
+                    fontWeight: FontWeight.w600,
+                  )),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -487,13 +811,11 @@ class _AddonGroup extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Text(variant.groupName,
-              style: const TextStyle(
-                  fontSize: 15, fontWeight: FontWeight.bold)),
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
         ]),
         const SizedBox(height: 2),
         Text('Tùy chọn — không bắt buộc',
-            style: TextStyle(
-                fontSize: 11, color: cs.onSurface.withOpacity(0.45))),
+            style: TextStyle(fontSize: 11, color: cs.onSurface.withOpacity(0.45))),
         const SizedBox(height: 8),
         ...variant.ingredients.map((ing) {
           final qty = selections[ing.ingredientId] ?? 0;
@@ -545,26 +867,21 @@ class _IngredientRow extends StatelessWidget {
           Expanded(
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 150),
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 color: isSelected
                     ? cs.primaryContainer.withOpacity(0.4)
                     : cs.surfaceContainerHighest,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: isSelected
-                      ? cs.primary
-                      : cs.onSurface.withOpacity(0.1),
+                  color: isSelected ? cs.primary : cs.onSurface.withOpacity(0.1),
                   width: isSelected ? 1.5 : 1,
                 ),
               ),
               child: Text(name,
                   style: TextStyle(
                     fontSize: 13,
-                    fontWeight: isSelected
-                        ? FontWeight.bold
-                        : FontWeight.normal,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                     color: maxReached
                         ? cs.onSurface.withOpacity(0.35)
                         : cs.onSurface,
@@ -572,7 +889,6 @@ class _IngredientRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 10),
-          // Counter
           Row(
             children: [
               _Btn(
@@ -625,13 +941,13 @@ class _Btn extends StatelessWidget {
       onTap: active ? onTap : null,
       borderRadius: BorderRadius.circular(20),
       child: Container(
-        width: 28, height: 28,
+        width: 28,
+        height: 28,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: active ? color.withOpacity(0.15) : Colors.grey.shade100,
         ),
-        child: Icon(icon, size: 16,
-            color: active ? color : Colors.grey.shade400),
+        child: Icon(icon, size: 16, color: active ? color : Colors.grey.shade400),
       ),
     );
   }

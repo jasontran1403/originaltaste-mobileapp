@@ -8,7 +8,9 @@ import 'package:originaltaste/shared/widgets/app_input_decimal.dart';
 import 'package:originaltaste/features/pos/widgets/pos_category_form_sheet.dart';
 import 'package:originaltaste/features/pos/widgets/pos_ingredient_form_sheet.dart';
 import 'package:originaltaste/features/pos/widgets/pos_product_form_sheet.dart';
+import 'package:originaltaste/features/pos/screens/combo_line_template_page.dart';
 
+import '../../../shared/widgets/app_toast.dart';
 import '../../../shared/widgets/network_image_viewer.dart';
 
 // ═══════════════════════════════════════════════════════════════
@@ -30,7 +32,7 @@ class _PosMenuScreenState extends State<PosMenuScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(length: 4, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkPin());
   }
 
@@ -79,6 +81,7 @@ class _PosMenuScreenState extends State<PosMenuScreen>
               _ProductTab(),
               _IngredientTab(),
               _CategoryTab(),
+              ComboLineTemplatePage(),
             ],
           ),
         ),
@@ -151,6 +154,7 @@ class _Header extends StatelessWidget {
                   Tab(child: _TabLabel(icon: Icons.fastfood_rounded,     label: 'Sản phẩm')),
                   Tab(child: _TabLabel(icon: Icons.blender_rounded,      label: 'Nguyên liệu')),
                   Tab(child: _TabLabel(icon: Icons.category_rounded,     label: 'Danh mục')),
+                  Tab(child: _TabLabel(icon: Icons.receipt_long_rounded, label: 'Mẫu HĐ combo')),
                 ],
               ),
             ),
@@ -219,6 +223,16 @@ class _ProductTabState extends State<_ProductTab> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// Phase #25 — reload im lặng (không bật spinner) để không nháy UI
+  /// sau khi lưu form. Giữ nguyên _selCat + scroll position.
+  Future<void> _silentReloadProducts() async {
+    if (_selCat == null) return;
+    try {
+      final list = await PosService.instance.getProducts(categoryId: _selCat!.id);
+      if (mounted) setState(() => _products = list);
+    } catch (_) {/* im lặng */}
   }
 
   List<PosProductModel> get _filtered => _search.isEmpty
@@ -351,7 +365,12 @@ class _ProductTabState extends State<_ProductTab> {
     final saved = await PosProductFormSheet.show(
       context, product: p, categories: _cats, ingredients: ings,
     );
-    if (saved) _loadCats();
+    // Phase #25 — KHÔNG _loadCats() (tránh reset _selCat về danh mục đầu).
+    // Chỉ reload im lặng danh sách SP của danh mục đang chọn + toast.
+    if (saved && mounted) {
+      await _silentReloadProducts();
+      if (mounted) AppToast.success(context, 'Đã cập nhật sản phẩm');
+    }
   }
 
   void _showAddDialog(BuildContext ctx2) async {
@@ -361,7 +380,11 @@ class _ProductTabState extends State<_ProductTab> {
     final saved = await PosProductFormSheet.show(
       context, categories: _cats, ingredients: ings,
     );
-    if (saved && _selCat != null) _loadProducts(_selCat!.id);
+    // Phase #25 — reload im lặng + toast (giữ _selCat).
+    if (saved && mounted) {
+      await _silentReloadProducts();
+      if (mounted) AppToast.success(context, 'Đã thêm sản phẩm');
+    }
   }
 
   Future<void> _deleteProduct(PosProductModel p) async {
@@ -530,6 +553,14 @@ class _IngredientTabState extends State<_IngredientTab> {
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// Phase #25 — reload im lặng (không bật spinner) sau khi lưu form.
+  Future<void> _silentReload() async {
+    try {
+      final list = await PosService.instance.getIngredients();
+      if (mounted) setState(() => _ingredients = list);
+    } catch (_) {/* im lặng */}
   }
 
   List<Map<String, dynamic>> get _filtered => _search.isEmpty
@@ -749,12 +780,19 @@ class _IngredientTabState extends State<_IngredientTab> {
 
   void _showAddDialog(BuildContext ctx2) async {
     final saved = await PosIngredientFormSheet.show(context);
-    if (saved) _load();
+    // Phase #25 — reload im lặng + toast (không bật spinner → không nháy UI).
+    if (saved && mounted) {
+      await _silentReload();
+      if (mounted) AppToast.success(context, 'Đã thêm nguyên liệu');
+    }
   }
 
   void _openEdit(Map<String, dynamic> ing) async {
     final saved = await PosIngredientFormSheet.show(context, ingredient: ing);
-    if (saved) _load();
+    if (saved && mounted) {
+      await _silentReload();
+      if (mounted) AppToast.success(context, 'Đã cập nhật nguyên liệu');
+    }
   }
 }
 
@@ -906,6 +944,14 @@ class _CategoryTabState extends State<_CategoryTab> {
     }
   }
 
+  /// Phase #25 — reload im lặng (không bật spinner) sau khi lưu form.
+  Future<void> _silentReload() async {
+    try {
+      final list = await PosService.instance.getCategories();
+      if (mounted) setState(() => _cats = list);
+    } catch (_) {/* im lặng */}
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark  = Theme.of(context).brightness == Brightness.dark;
@@ -994,12 +1040,19 @@ class _CategoryTabState extends State<_CategoryTab> {
 
   void _showAddDialog(BuildContext ctx2) async {
     final saved = await PosCategoryFormSheet.show(context);
-    if (saved) _load();
+    // Phase #25 — reload im lặng + toast.
+    if (saved && mounted) {
+      await _silentReload();
+      if (mounted) AppToast.success(context, 'Đã thêm danh mục');
+    }
   }
 
   void _openEdit(PosCategoryModel cat) async {
     final saved = await PosCategoryFormSheet.show(context, category: cat);
-    if (saved) _load();
+    if (saved && mounted) {
+      await _silentReload();
+      if (mounted) AppToast.success(context, 'Đã cập nhật danh mục');
+    }
   }
 }
 
@@ -1288,7 +1341,20 @@ class _ProductDetailSheetState extends State<_ProductDetailSheet> {
           return {
             'ingredientId': ing.ingredientId,
             'quantity': d.qty,
+            'maxSelectableCount': d.qty,
             'stockDeductPerUnit': d.stockDeductPerUnit,
+            // Giữ nguyên cấu hình giá/tên combo + giá addon (BE xóa-tạo-lại
+            // toàn bộ lựa chọn khi update, nên phải gửi lại kẻo mất dữ liệu).
+            if (ing.comboPrice != null) 'comboPrice': ing.comboPrice,
+            if (ing.comboPriceShopee != null) 'comboPriceShopee': ing.comboPriceShopee,
+            if (ing.comboPriceGrab != null) 'comboPriceGrab': ing.comboPriceGrab,
+            if (ing.comboPriceXanhSm != null) 'comboPriceXanhSm': ing.comboPriceXanhSm,
+            if (ing.comboInvoiceGroup != null && ing.comboInvoiceGroup!.trim().isNotEmpty)
+              'comboInvoiceGroup': ing.comboInvoiceGroup!.trim(),
+            if (ing.addonPriceOverride != null) 'addonPrice': ing.addonPriceOverride,
+            if (ing.addonPriceShopee != null) 'addonPriceShopee': ing.addonPriceShopee,
+            if (ing.addonPriceGrab != null) 'addonPriceGrab': ing.addonPriceGrab,
+            if (ing.addonPriceXanhSm != null) 'addonPriceXanhSm': ing.addonPriceXanhSm,
           };
         }).toList();
         await PosService.instance.updateVariant(v.id, {'ingredients': payload});

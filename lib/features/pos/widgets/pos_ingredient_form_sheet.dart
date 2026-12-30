@@ -1,7 +1,9 @@
 // lib/features/pos/widgets/pos_ingredient_form_sheet.dart
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';   // 2026-12-30 (ý #4): input formatter VAT tự do
 import 'package:originaltaste/services/pos_service.dart';
+import 'package:originaltaste/data/models/pos/combo_line_template_model.dart';
 import '../../../services/admin_service.dart';
 import '_pos_form_helpers.dart';
 import 'package:originaltaste/shared/widgets/form_toast.dart';
@@ -58,6 +60,13 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
   int  _typeIdx = 0;
   bool _saving  = false;
 
+  // VAT% khi lên hóa đơn trong combo.
+  // 2026-12-30 (ý #4): nhập TỰ DO 0..15% + tùy chọn KCT (-2 = không chịu thuế),
+  // bỏ các mốc cố định 0/8/10/12.
+  int _vatPercent = 8;
+  final _vatCtrl = TextEditingController(text: '8');
+  bool _kct = false;   // true → không chịu thuế (-2)
+
   bool get _isEdit => widget.ingredient != null;
 
   @override
@@ -77,6 +86,15 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
       _hotQtyCtrl.text     = ing['hotQtyPerSale'] == null ? '' : '${ing['hotQtyPerSale']}';
       _hotUnitCtrl.text    = ing['hotSaleUnit'] as String? ?? '';
       _looseEnabled        = ing['looseSaleEnabled'] as bool? ?? false;
+      _vatPercent          = (ing['vatPercent'] as num?)?.toInt() ?? 8;
+      // -2 = KCT; còn lại clamp về 0..15 cho ô nhập tự do.
+      if (_vatPercent == -2) {
+        _kct = true;
+        _vatCtrl.text = '0';
+      } else {
+        _kct = false;
+        _vatCtrl.text = _vatPercent.clamp(0, 15).toString();
+      }
       final lu = ing['looseUnit'] as String?;
       if (lu != null && _looseUnitOptions.contains(lu)) _looseUnit = lu;
     } else {
@@ -93,6 +111,7 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
     _unitCtrl.dispose();
     _perPackCtrl.dispose();
     _addonPriceCtrl.dispose();
+    _vatCtrl.dispose();
     _hotPerBagCtrl.dispose();
     _hotQtyCtrl.dispose();
     _hotUnitCtrl.dispose();
@@ -115,6 +134,8 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
         'unitPerPack':    double.tryParse(_perPackCtrl.text.replaceAll(',', '.')) ?? 1,
         'ingredientType': _typeIdx == 0 ? 'MAIN' : 'SUB',
         'addonPrice':     double.tryParse(_addonPriceCtrl.text) ?? 0,
+        // 2026-12-30 (ý #4): KCT → -2, còn lại clamp 0..15.
+        'vatPercent':     _kct ? -2 : (int.tryParse(_vatCtrl.text.trim()) ?? 0).clamp(0, 15),
         // Ý 1 — bán món nóng
         'hotSaleEnabled': _hotEnabled,
         'hotSalesPerBag': _hotEnabled ? int.tryParse(_hotPerBagCtrl.text) : null,
@@ -133,10 +154,18 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
           await PosService.instance.updateIngredient(id, body);
         }
       } else {
-        if (widget.useAdminApi) {           // ← THÊM
+        if (widget.useAdminApi) {
+          // Admin API chỉ trả bool → bỏ qua step-2 pool prompt
           await AdminService.instance.createIngredient(body);
         } else {
-          await PosService.instance.createIngredient(body);
+          final created = await PosService.instance.createIngredient(body);
+          // Phase 6.1 — Step 2: hỏi add vào POOL có sẵn
+          final newIngId = (created['id'] as num?)?.toInt();
+          final newIngName = (created['name'] as String?)
+              ?? (body['name'] as String? ?? '');
+          if (newIngId != null && mounted) {
+            await _showAddToPoolSheet(newIngId, newIngName);
+          }
         }
       }
       if (mounted) Navigator.pop(context, true);
@@ -146,6 +175,33 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
         setState(() => _saving = false);
       }
     }
+  }
+
+  /// Phase 6.1 — Sau khi tạo NL mới, hỏi admin: muốn add vào POOL có sẵn không?
+  /// SINGLE template đã auto-tạo ở BE. POOL cần admin chọn thêm.
+  Future<void> _showAddToPoolSheet(int ingredientId, String ingredientName) async {
+    List<ComboLineTemplateModel> pools = [];
+    try {
+      pools = await PosService.instance.listComboLineTemplates(
+        includeInactive: false,
+        type: TemplateType.pool,
+      );
+    } catch (_) {
+      return;  // lỗi load → bỏ qua, admin có thể add tay sau
+    }
+    if (!mounted || pools.isEmpty) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (ctx) => _AddToPoolSheet(
+        ingredientId: ingredientId,
+        ingredientName: ingredientName,
+        pools: pools,
+      ),
+    );
   }
 
   @override
@@ -269,6 +325,60 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
               PosFormHelpers.infoBox('0 = không tính tiền thêm khi chọn nguyên liệu này', isDark),
 
               const SizedBox(height: 8),
+
+              // ── VAT (dùng khi lên hóa đơn combo) ──────────────
+              // 2026-12-30 (ý #4): nhập tự do 0..15% + checkbox KCT.
+              PosFormHelpers.sectionLabel('Thuế VAT (khi lên hóa đơn trong combo)', isDark),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _vatCtrl,
+                      enabled: !_kct,
+                      keyboardType:
+                      const TextInputType.numberWithOptions(decimal: false),
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: InputDecoration(
+                        labelText: 'VAT (%) — 0 đến 15',
+                        hintText: 'VD: 8',
+                        filled: true,
+                        fillColor:
+                        (isDark ? Colors.white : Colors.black).withOpacity(0.04),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                      validator: (v) {
+                        if (_kct) return null;
+                        final n = int.tryParse((v ?? '').trim());
+                        if (n == null) return 'Nhập 0..15';
+                        if (n < 0 || n > 15) return '0 đến 15';
+                        return null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  // KCT = không chịu thuế (-2)
+                  InkWell(
+                    onTap: () => setState(() => _kct = !_kct),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Checkbox(
+                        value: _kct,
+                        onChanged: (v) => setState(() => _kct = v ?? false),
+                      ),
+                      const Text('KCT'),
+                    ]),
+                  ),
+                ],
+              ),
+              PosFormHelpers.infoBox(
+                  'Nhập VAT tự do 0..15%. Tick "KCT" nếu hàng không chịu thuế.', isDark),
+
+              const SizedBox(height: 8),
               Divider(color: posDivider(isDark)),
 
               // ── Ý 1: Bán món nóng ─────────────────────────────
@@ -387,6 +497,171 @@ class _PosIngredientFormSheetState extends State<PosIngredientFormSheet> {
     );
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+// Phase 6.1 — Sheet "Add to POOL" sau khi tạo NL mới
+// ═══════════════════════════════════════════════════════════════════════
+
+class _AddToPoolSheet extends StatefulWidget {
+  final int ingredientId;
+  final String ingredientName;
+  final List<ComboLineTemplateModel> pools;
+  const _AddToPoolSheet({
+    required this.ingredientId,
+    required this.ingredientName,
+    required this.pools,
+  });
+
+  @override
+  State<_AddToPoolSheet> createState() => _AddToPoolSheetState();
+}
+
+class _AddToPoolSheetState extends State<_AddToPoolSheet> {
+  int? _picked;
+  final _priceCtrl = TextEditingController(text: '0');
+  final _nameOverrideCtrl = TextEditingController();
+  bool _adding = false;
+
+  @override
+  void dispose() {
+    _priceCtrl.dispose();
+    _nameOverrideCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add() async {
+    if (_picked == null) {
+      Navigator.pop(context);
+      return;
+    }
+    setState(() => _adding = true);
+    try {
+      await PosService.instance.addMemberToTemplate(
+        _picked!,
+        ingredientId: widget.ingredientId,
+        quantityPerPortion: 1,
+        linePriceShare: double.tryParse(_priceCtrl.text.trim()) ?? 0,
+        invoiceNameOverride: _nameOverrideCtrl.text.trim().isEmpty
+            ? null
+            : _nameOverrideCtrl.text.trim(),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Đã thêm "${widget.ingredientName}" vào POOL')),
+        );
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Lỗi: $e')),
+        );
+        setState(() => _adding = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            const Expanded(child: Text(
+              'Thêm vào POOL?',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            )),
+            IconButton(
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.close),
+            ),
+          ]),
+          const SizedBox(height: 4),
+          Text(
+            'Nguyên liệu "${widget.ingredientName}" đã được tạo. '
+                'Chọn POOL template để thêm nó vào, hoặc bỏ qua.',
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            constraints: const BoxConstraints(maxHeight: 250),
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: widget.pools.length,
+              itemBuilder: (_, i) {
+                final p = widget.pools[i];
+                return RadioListTile<int>(
+                  value: p.id,
+                  groupValue: _picked,
+                  onChanged: (v) => setState(() => _picked = v),
+                  title: Text(p.name,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text('${p.members.length} NL',
+                      style: const TextStyle(fontSize: 11)),
+                  dense: true,
+                );
+              },
+            ),
+          ),
+          if (_picked != null) ...[
+            const Divider(),
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: _priceCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Giá riêng trong POOL',
+                    suffixText: 'đ',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  keyboardType: TextInputType.number,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _nameOverrideCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Tên HĐ (optional)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ),
+            ]),
+          ],
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Bỏ qua'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: FilledButton(
+                onPressed: (_picked == null || _adding) ? null : _add,
+                child: _adding
+                    ? const SizedBox(
+                    width: 16, height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Text('Thêm vào POOL'),
+              ),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// Helper widget cho input đơn vị
+// ═══════════════════════════════════════════════════════════════════════
 
 class _UnitInputField extends StatefulWidget {
   final TextEditingController controller;

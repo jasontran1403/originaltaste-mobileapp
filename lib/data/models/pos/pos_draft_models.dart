@@ -10,6 +10,7 @@
 //    Không có key = chưa set, server sẽ fallback về giá tại quán rồi giá NL.
 
 import 'package:originaltaste/data/models/pos/pos_product_model.dart';
+import 'package:originaltaste/data/models/pos/combo_line_template_model.dart';
 
 // ── VariantGroupDraft ─────────────────────────────────────────────────────────
 
@@ -40,6 +41,31 @@ class VariantGroupDraft {
   /// Giá addon bán trên Xanh SM Ngon.
   final Map<int, double>? ingredientAddonPriceXanhSmMap;
 
+  /// COMBO — giá tính hóa đơn OFFLINE (tại quán) của từng lựa chọn (trọng số).
+  /// Key = ingredientId, Value = giá. Không có key / 0 = đi kèm, không ra dòng HĐ.
+  final Map<int, double>? ingredientComboPriceMap;
+
+  /// COMBO — giá tính hóa đơn theo kênh app (nếu món bán kênh đó).
+  final Map<int, double>? ingredientComboPriceShopeeMap;
+  final Map<int, double>? ingredientComboPriceGrabMap;
+  final Map<int, double>? ingredientComboPriceXanhSmMap;
+
+  /// COMBO — nhóm hóa đơn cho từng lựa chọn.
+  /// Key = ingredientId, Value = tên nhóm. Các lựa chọn cùng value → gộp 1 dòng HĐ.
+  /// Không có key / rỗng = dòng HĐ riêng biệt. Báo cáo dùng tên gốc.
+  final Map<int, String>? ingredientComboInvoiceGroupMap;
+
+  /// COMBO — số phần hiển thị trên dòng HĐ gộp.
+  /// Key = ingredientId, Value = qty. Tất cả ingredient cùng group sẽ cùng giá trị.
+  final Map<int, int>? ingredientComboInvoiceGroupQtyMap;
+
+  /// Phase 6 — Combo template refs. Key = ingredientId.
+  final Map<int, int>? ingredientTemplateIdMap;
+  final Map<int, int>? ingredientTemplateMemberIdMap;
+
+  /// Phase 6.1 — Nếu set, gửi slot thay vì ingredient (combo).
+  final List<VariantTemplateSlotDraft>? templateSlots;
+
   final int? existingId;
 
   const VariantGroupDraft({
@@ -54,6 +80,15 @@ class VariantGroupDraft {
     this.ingredientAddonPriceShopeeMap,
     this.ingredientAddonPriceGrabMap,
     this.ingredientAddonPriceXanhSmMap,
+    this.ingredientComboPriceMap,
+    this.ingredientComboPriceShopeeMap,
+    this.ingredientComboPriceGrabMap,
+    this.ingredientComboPriceXanhSmMap,
+    this.ingredientComboInvoiceGroupMap,
+    this.ingredientComboInvoiceGroupQtyMap,
+    this.ingredientTemplateIdMap,
+    this.ingredientTemplateMemberIdMap,
+    this.templateSlots,
     this.existingId,
   });
 
@@ -66,13 +101,38 @@ class VariantGroupDraft {
       'maxSelect':    maxSelect,
       'allowRepeat':  allowRepeat,
       'isAddonGroup': false,
+      // Phase 6.1 — ưu tiên templateSlots nếu có
+      if (templateSlots != null && templateSlots!.isNotEmpty)
+        'templateSlots': templateSlots!.map((s) => s.toJson()).toList(),
       'ingredients':  ingredientIds.map((id) {
         final qty         = ingredientQuantities?[id] ?? 1;
         final deductPerUnit = ingredientDeductMap?[id] ?? 1.0;
+        final comboPrice  = ingredientComboPriceMap?[id];
+        final comboShopee = ingredientComboPriceShopeeMap?[id];
+        final comboGrab   = ingredientComboPriceGrabMap?[id];
+        final comboXanhSm = ingredientComboPriceXanhSmMap?[id];
+        final comboInvGroup = ingredientComboInvoiceGroupMap?[id]?.trim();
+        final comboInvGroupQty = ingredientComboInvoiceGroupQtyMap?[id];
+        final templateId = ingredientTemplateIdMap?[id];
+        final templateMemberId = ingredientTemplateMemberIdMap?[id];
         return {
           'ingredientId':       id,
           'maxSelectableCount': qty,
           'stockDeductPerUnit': deductPerUnit,
+          if (comboPrice != null) 'comboPrice': comboPrice,
+          if (comboShopee != null) 'comboPriceShopee': comboShopee,
+          if (comboGrab != null) 'comboPriceGrab': comboGrab,
+          if (comboXanhSm != null) 'comboPriceXanhSm': comboXanhSm,
+          // Chỉ gửi group khi có giá offline > 0 và tên nhóm không rỗng.
+          if (comboPrice != null && comboPrice > 0 &&
+              comboInvGroup != null && comboInvGroup.isNotEmpty) ...<String, dynamic>{
+            'comboInvoiceGroup': comboInvGroup,
+            if (comboInvGroupQty != null && comboInvGroupQty > 0)
+              'comboInvoiceGroupQty': comboInvGroupQty,
+          },
+          // Phase 6: nếu có template, BE sẽ auto-override các field HĐ ở trên
+          if (templateId != null) 'templateId': templateId,
+          if (templateMemberId != null) 'templateMemberId': templateMemberId,
         };
       }).toList(),
     };
@@ -114,9 +174,98 @@ class VariantGroupDraft {
           if (vi.addonPriceXanhSm != null)
             vi.ingredientId: vi.addonPriceXanhSm!,
       },
+      ingredientComboPriceMap: {
+        for (final vi in v.ingredients)
+          if (vi.comboPrice != null)
+            vi.ingredientId: vi.comboPrice!,
+      },
+      ingredientComboPriceShopeeMap: {
+        for (final vi in v.ingredients)
+          if (vi.comboPriceShopee != null)
+            vi.ingredientId: vi.comboPriceShopee!,
+      },
+      ingredientComboPriceGrabMap: {
+        for (final vi in v.ingredients)
+          if (vi.comboPriceGrab != null)
+            vi.ingredientId: vi.comboPriceGrab!,
+      },
+      ingredientComboPriceXanhSmMap: {
+        for (final vi in v.ingredients)
+          if (vi.comboPriceXanhSm != null)
+            vi.ingredientId: vi.comboPriceXanhSm!,
+      },
+      ingredientComboInvoiceGroupMap: {
+        for (final vi in v.ingredients)
+          if (vi.comboInvoiceGroup != null && vi.comboInvoiceGroup!.trim().isNotEmpty)
+            vi.ingredientId: vi.comboInvoiceGroup!.trim(),
+      },
+      ingredientComboInvoiceGroupQtyMap: {
+        for (final vi in v.ingredients)
+          if (vi.comboInvoiceGroupQty != null && vi.comboInvoiceGroupQty! > 0)
+            vi.ingredientId: vi.comboInvoiceGroupQty!,
+      },
+      ingredientTemplateIdMap: {
+        for (final vi in v.ingredients)
+          if (vi.templateId != null)
+            vi.ingredientId: vi.templateId!,
+      },
+      ingredientTemplateMemberIdMap: {
+        for (final vi in v.ingredients)
+          if (vi.templateMemberId != null)
+            vi.ingredientId: vi.templateMemberId!,
+      },
+      // Phase 6.1 — restore templateSlots
+      templateSlots: v.templateSlots.isEmpty
+          ? null
+          : v.templateSlots.map((s) => VariantTemplateSlotDraft(
+        templateId: s.templateId,
+        overrideQty: s.overrideQty,
+        maxSelect: s.maxSelect,
+        displayOrder: s.displayOrder,
+        templateName: s.templateName,
+        templateTypeApi: _typeToApi(s.templateType),
+        memberCount: s.memberCount,
+      )).toList(),
       existingId: v.id,
     );
   }
+}
+
+String _typeToApi(TemplateType t) {
+  switch (t) {
+    case TemplateType.group: return 'GROUP';
+    case TemplateType.pool: return 'POOL';
+    case TemplateType.single: return 'SINGLE';
+  }
+}
+
+/// Phase 6.1 — Slot trong draft variant (FE state).
+class VariantTemplateSlotDraft {
+  final int templateId;
+  int overrideQty;
+  int? maxSelect;
+  final int displayOrder;
+  // Preview fields (không gửi lên BE, chỉ hiển thị UI)
+  final String templateName;
+  final String templateTypeApi;  // 'SINGLE'|'GROUP'|'POOL'
+  final int memberCount;
+
+  VariantTemplateSlotDraft({
+    required this.templateId,
+    this.overrideQty = 1,
+    this.maxSelect,
+    required this.displayOrder,
+    this.templateName = '',
+    this.templateTypeApi = 'SINGLE',
+    this.memberCount = 1,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'templateId': templateId,
+    'overrideQty': overrideQty,
+    if (maxSelect != null) 'maxSelect': maxSelect,
+    'displayOrder': displayOrder,
+  };
 }
 
 // ── AddonGroupDraft ───────────────────────────────────────────────────────────

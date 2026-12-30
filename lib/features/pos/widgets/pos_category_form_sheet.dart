@@ -38,6 +38,7 @@ class _PosCategoryFormSheetState extends State<PosCategoryFormSheet> {
   final _nameCtrl = TextEditingController();
 
   bool    _isSinglePrice    = false;
+  bool    _isCombo          = false;
   bool    _saving           = false;
   bool    _showImageError   = false;   // ← hiện lỗi ảnh khi bấm Save
   File?   _imgFile;
@@ -53,6 +54,7 @@ class _PosCategoryFormSheetState extends State<PosCategoryFormSheet> {
       final c = widget.category!;
       _nameCtrl.text    = c.name;
       _isSinglePrice    = c.singlePrice;
+      _isCombo          = c.isCombo;
       _existingImageUrl = c.imageUrl;
     }
   }
@@ -97,6 +99,7 @@ class _PosCategoryFormSheetState extends State<PosCategoryFormSheet> {
       final body = <String, dynamic>{
         'name':        _nameCtrl.text.trim(),
         'singlePrice': _isSinglePrice,
+        'isCombo':     _isCombo,
         if (imageUrl != null) 'imageUrl': imageUrl,
       };
 
@@ -115,6 +118,7 @@ class _PosCategoryFormSheetState extends State<PosCategoryFormSheet> {
           await PosService.instance.createCategory(
             name:        _nameCtrl.text.trim(),
             singlePrice: _isSinglePrice,
+            isCombo:     _isCombo,
             imageUrl:    imageUrl,
           );
         }
@@ -196,6 +200,27 @@ class _PosCategoryFormSheetState extends State<PosCategoryFormSheet> {
                 value:     _isSinglePrice,
                 isDark:    isDark,
                 onChanged: (v) => setState(() => _isSinglePrice = v),
+              ),
+              const SizedBox(height: 12),
+
+              // ── Danh mục Combo ───────────────────────────────
+              Container(
+                decoration: BoxDecoration(
+                  color: (isDark ? Colors.white : Colors.black).withOpacity(0.04),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: SwitchListTile(
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                  dense: true,
+                  title: const Text('Danh mục Combo',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text(
+                      'Món trong danh mục này là combo: tách giá + thuế theo lựa chọn khi xuất hóa đơn.',
+                      style: TextStyle(fontSize: 11.5)),
+                  value: _isCombo,
+                  onChanged: (v) => setState(() => _isCombo = v),
+                ),
               ),
               const SizedBox(height: 24),
 

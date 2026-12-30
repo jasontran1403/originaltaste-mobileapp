@@ -68,9 +68,6 @@ class VariantGroupSelection {
 
 // ==================== CARTITEM ====================
 
-/// Bộ đếm tạo id duy nhất cho từng DÒNG trong giỏ.
-/// Cần thiết để 2 lần bán xé lẻ cùng 1 món vẫn là 2 dòng độc lập
-/// (và để Dismissible/ValueKey không bị trùng).
 int _cartLineSeq = 0;
 
 String _newCartLineId() =>
@@ -104,6 +101,12 @@ class CartItem {
   /// Nguyên liệu được xé lẻ (để cart hiển thị đúng dòng nguyên liệu).
   final int? looseIngredientId;
 
+  /// Phase 6.2 — Lựa chọn hiển thị combo trên hóa đơn (chỉ áp cho món combo).
+  /// null = chưa hỏi; sẽ default MERGED khi tạo đơn.
+  /// "MERGED" = 1 dòng HĐ kèm "(NL1 x1, NL2 x2, ...)"
+  /// "SPLIT"  = N dòng HĐ, mỗi NL 1 dòng (theo template combo)
+  final String? comboSplitMode;
+
   CartItem({
     String? lineId,
     required this.product,
@@ -117,6 +120,7 @@ class CartItem {
     this.looseUnit,
     this.looseMainUnit,
     this.looseIngredientId,
+    this.comboSplitMode,
   }) : lineId = lineId ?? _newCartLineId();
 
   /// Giá thực tế sẽ gửi lên server
@@ -142,13 +146,9 @@ class CartItem {
 
   // ── Ý 2: helper cho hàng xé lẻ ────────────────────────────────
 
-  /// Hàng xé lẻ KHÔNG cho sửa số lượng trong đơn (chỉ được xoá).
   bool get canEditQuantity => !looseSale;
-
-  /// Hàng xé lẻ KHÔNG mở sheet định lượng (số lượng đã chốt lúc nhập).
   bool get canEditWeight => !looseSale;
 
-  /// Format số gọn: 2.0 → "2", 0.250 → "0.25"
   static String fmtLooseAmount(double v) {
     if (v == v.roundToDouble()) return v.toInt().toString();
     return v
@@ -157,7 +157,6 @@ class CartItem {
         .replaceAll(RegExp(r'\.$'), '');
   }
 
-  /// Nhãn hiển thị trong giỏ: "2 Miếng", "0.25 Kg". null nếu không phải xé lẻ.
   String? get looseLabel {
     if (!looseSale || looseQuantity == null || looseQuantity! <= 0) return null;
     final unit = (looseUnit ?? '').trim();
@@ -176,9 +175,10 @@ class CartItem {
     String? looseUnit,
     String? looseMainUnit,
     int? looseIngredientId,
+    String? comboSplitMode,
   }) =>
       CartItem(
-        lineId: lineId, // ← giữ nguyên identity của dòng
+        lineId: lineId,
         product: product,
         selectedPrice: selectedPrice ?? this.selectedPrice,
         variantSelections: variantSelections ?? this.variantSelections,
@@ -190,5 +190,6 @@ class CartItem {
         looseUnit: looseUnit ?? this.looseUnit,
         looseMainUnit: looseMainUnit ?? this.looseMainUnit,
         looseIngredientId: looseIngredientId ?? this.looseIngredientId,
+        comboSplitMode: comboSplitMode ?? this.comboSplitMode,
       );
 }

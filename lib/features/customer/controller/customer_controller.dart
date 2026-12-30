@@ -105,6 +105,11 @@ class PosCustomerModel {
   final String? storeName;
   final String  customerType;       // ← THÊM
   final String  customerTypeLabel;  // ← THÊM
+  // Phase #34 — thông tin công ty (xuất HĐ GTGT). taxCode non-null → B2B.
+  final String? companyName;
+  final String? taxCode;
+  final String? companyAddress;
+  final bool    isBusiness;
 
   const PosCustomerModel({
     required this.id,
@@ -121,6 +126,11 @@ class PosCustomerModel {
     required this.storeName,
     this.customerType      = 'KLE',
     this.customerTypeLabel = 'Khách lẻ',
+    // Phase #34
+    this.companyName,
+    this.taxCode,
+    this.companyAddress,
+    this.isBusiness = false,
   });
 
   factory PosCustomerModel.fromJson(Map<String, dynamic> j) =>
@@ -139,6 +149,11 @@ class PosCustomerModel {
         storeName: j['storeName']       as String?,
         customerType:      j['customerType']      as String? ?? 'KLE',
         customerTypeLabel: j['customerTypeLabel'] as String? ?? 'Khách lẻ',
+        // Phase #34
+        companyName:    j['companyName']    as String?,
+        taxCode:        j['taxCode']        as String?,
+        companyAddress: j['companyAddress'] as String?,
+        isBusiness:     j['isBusiness'] as bool? ?? false,
       );
 }
 

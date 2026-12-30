@@ -36,6 +36,10 @@ class _PosCustomerFormSheetState
   final _phoneCtrl   = TextEditingController();
   final _nameCtrl    = TextEditingController();
   final _addressCtrl = TextEditingController();
+  // Phase #34 — 3 field công ty (bỏ trống = xuất HĐ khách lẻ)
+  final _companyNameCtrl    = TextEditingController();
+  final _taxCodeCtrl        = TextEditingController();
+  final _companyAddressCtrl = TextEditingController();
 
   DateTime? _selectedDob;
   List<Map<String, String>> _customerTypes = [];  // ← THÊM
@@ -66,6 +70,10 @@ class _PosCustomerFormSheetState
       _addressCtrl.text = c.deliveryAddress ?? '';
       _selectedDob      = _parseDob(c.dateOfBirth);
       _selectedType     = c.customerType;  // ← THÊM
+      // Phase #34 — prefill 3 field công ty
+      _companyNameCtrl.text    = c.companyName    ?? '';
+      _taxCodeCtrl.text        = c.taxCode        ?? '';
+      _companyAddressCtrl.text = c.companyAddress ?? '';
     }
   }
 
@@ -99,6 +107,10 @@ class _PosCustomerFormSheetState
     _phoneCtrl.dispose();
     _nameCtrl.dispose();
     _addressCtrl.dispose();
+    // Phase #34
+    _companyNameCtrl.dispose();
+    _taxCodeCtrl.dispose();
+    _companyAddressCtrl.dispose();
     super.dispose();
   }
 
@@ -160,6 +172,10 @@ class _PosCustomerFormSheetState
       data['deliveryAddress'] = _addressCtrl.text.trim();
     if (_dobToApi() != null)
       data['dateOfBirth'] = _dobToApi()!;
+    // Phase #34 — 3 field công ty. Gửi "" (rỗng) để BE clear nếu user xóa.
+    data['companyName']    = _companyNameCtrl.text.trim();
+    data['taxCode']        = _taxCodeCtrl.text.trim();
+    data['companyAddress'] = _companyAddressCtrl.text.trim();
 
     final ok = await ref.read(customerControllerProvider.notifier)
         .savePosCustomer(data, id: widget.customer?.id);
@@ -266,7 +282,12 @@ class _PosCustomerFormSheetState
           const SizedBox(height: 10),
           if (_customerTypes.isNotEmpty)
             _buildTypeDropdown(),
+          const SizedBox(height: 16),
+
+          // ── Phase #34 — Thông tin công ty (xuất HĐ GTGT) ─────────────
+          _buildCompanySection(isDark: isDark, cs: cs),
           const SizedBox(height: 10),
+
           if (_isEdit &&
               widget.customer!.referredByCustomerId != null) ...[
             const SizedBox(height: 10),
@@ -379,5 +400,79 @@ class _PosCustomerFormSheetState
       _      => (Icons.person_rounded,            const Color(0xFF94A3B8)),
     };
     return Icon(icon, size: 16, color: color);
+  }
+
+  // Phase #34 — Section 3 field công ty (collapsible optional).
+  // Nếu user nhập MST + tên công ty → đơn sẽ xuất HĐ GTGT. Để trống → HĐ khách lẻ.
+  Widget _buildCompanySection({required bool isDark, required ColorScheme cs}) {
+    final hasAny = _companyNameCtrl.text.isNotEmpty
+        || _taxCodeCtrl.text.isNotEmpty
+        || _companyAddressCtrl.text.isNotEmpty;
+    const purple = Color(0xFF7C3AED);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: BoxDecoration(
+        color: hasAny
+            ? purple.withOpacity(0.05)
+            : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC)),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: hasAny
+            ? purple.withOpacity(0.3)
+            : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0))),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(hasAny ? Icons.business_rounded : Icons.business_outlined,
+              size: 16, color: purple),
+          const SizedBox(width: 6),
+          Text('Thông tin công ty (xuất HĐ GTGT)',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700,
+                  color: cs.onSurface)),
+          const Spacer(),
+          if (hasAny)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: purple.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text('B2B', style: TextStyle(
+                  fontSize: 9.5, fontWeight: FontWeight.w800, color: purple)),
+            ),
+        ]),
+        const SizedBox(height: 4),
+        Text('Để trống cả 3 field → xuất HĐ khách lẻ',
+            style: TextStyle(fontSize: 10.5, color: cs.onSurface.withOpacity(0.5))),
+        const SizedBox(height: 10),
+
+        CustomerFormField(
+          controller: _companyNameCtrl,
+          label: 'Tên công ty',
+          hint:  'Công ty TNHH ABC',
+          icon:  Icons.domain_rounded,
+          accentColor: purple,
+        ),
+        const SizedBox(height: 8),
+        CustomerFormField(
+          controller: _taxCodeCtrl,
+          label: 'Mã số thuế',
+          hint:  '0123456789',
+          icon:  Icons.badge_rounded,
+          keyboard: TextInputType.number,
+          formatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d\-]'))],
+          accentColor: purple,
+        ),
+        const SizedBox(height: 8),
+        CustomerFormField(
+          controller: _companyAddressCtrl,
+          label: 'Địa chỉ công ty',
+          hint:  '123 Lê Lợi, Q1, HCM',
+          icon:  Icons.location_city_rounded,
+          maxLines: 2,
+          accentColor: purple,
+        ),
+      ]),
+    );
   }
 }

@@ -198,16 +198,41 @@ class _ProductFormSheetState extends ConsumerState<ProductFormSheet> {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: _DropdownField<int>(
-                    label:     'Thuế VAT',
-                    value:     s.vatRate,
-                    icon:      Icons.receipt_long_outlined,
-                    items:     _n.vatOptions
-                        .map((r) => DropdownMenuItem(value: r, child: Text('$r%')))
-                        .toList(),
-                    onChanged: (v) { if (v != null) _n.setVatRate(v); },
-                    isDark: isDark, primary: primary,
-                    secondary: secondary, border: border, fillBg: fillBg,
+                  // 2026-12-30 (ý #4): VAT nhập tự do 0..15% thay dropdown mốc cố định.
+                  child: TextFormField(
+                    initialValue: s.vatRate.toString(),
+                    keyboardType:
+                    const TextInputType.numberWithOptions(decimal: false),
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: InputDecoration(
+                      labelText: 'Thuế VAT (%) 0–15',
+                      prefixIcon: const Icon(Icons.receipt_long_outlined),
+                      filled: true, fillColor: fillBg,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: primary, width: 1.5),
+                      ),
+                    ),
+                    validator: (v) {
+                      final n = int.tryParse((v ?? '').trim());
+                      if (n == null) return 'Nhập 0..15';
+                      if (n < 0 || n > 15) return '0 đến 15';
+                      return null;
+                    },
+                    onChanged: (v) {
+                      int n = int.tryParse(v.trim()) ?? 0;
+                      if (n < 0) n = 0;
+                      if (n > 15) n = 15;
+                      _n.setVatRate(n);
+                    },
                   ),
                 ),
               ]),

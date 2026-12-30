@@ -28,6 +28,13 @@ class PosCustomerMgmt {
   final String? referredByPhone;
   final String customerType;       // ← THÊM
   final String customerTypeLabel;  // ← THÊM
+  // Phase #34 — thông tin công ty (xuất HĐ GTGT). taxCode non-null → B2B.
+  final String? companyName;
+  final String? taxCode;
+  final String? companyAddress;
+  final bool    isBusiness;
+  // Phase #45 — email nhận HĐ (";"-separated).
+  final String? invoiceEmails;
 
   const PosCustomerMgmt({
     required this.id,
@@ -43,6 +50,12 @@ class PosCustomerMgmt {
     this.referredByPhone,
     this.customerType      = 'KLE',
     this.customerTypeLabel = 'Khách lẻ',
+    // Phase #34
+    this.companyName,
+    this.taxCode,
+    this.companyAddress,
+    this.isBusiness = false,
+    this.invoiceEmails,
   });
 
   factory PosCustomerMgmt.fromJson(Map<String, dynamic> j) => PosCustomerMgmt(
@@ -60,6 +73,12 @@ class PosCustomerMgmt {
     referredByPhone:      j['referredByPhone'] as String?,
     customerType:      j['customerType']      as String? ?? 'KLE',
     customerTypeLabel: j['customerTypeLabel'] as String? ?? 'Khách lẻ',
+    // Phase #34
+    companyName:    j['companyName']    as String?,
+    taxCode:        j['taxCode']        as String?,
+    companyAddress: j['companyAddress'] as String?,
+    isBusiness:     j['isBusiness'] as bool? ?? false,
+    invoiceEmails:  j['invoiceEmails'] as String?,
   );
 }
 
@@ -535,6 +554,16 @@ class _CustomerFormSheetState extends State<_CustomerFormSheet> {
   final _nameCtrl    = TextEditingController();
   final _addressCtrl = TextEditingController();
   final _referrerPhoneCtrl = TextEditingController();
+  // Phase #34 — 3 field công ty (bỏ trống → xuất HĐ khách lẻ)
+  final _companyNameCtrl    = TextEditingController();
+  final _taxCodeCtrl        = TextEditingController();
+  final _companyAddressCtrl = TextEditingController();
+  // Phase #45 — email nhận HĐ: danh sách badge đã xác nhận + ô đang gõ.
+  final List<String> _invoiceEmails = [];
+  final _emailInputCtrl = TextEditingController();
+  String? _emailError;
+  static final RegExp _emailReg =
+  RegExp(r'^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$');
   List<Map<String, String>> _customerTypes = [];
   String _selectedType = 'KLE';
 
@@ -578,6 +607,15 @@ class _CustomerFormSheetState extends State<_CustomerFormSheet> {
       _addressCtrl.text = c.deliveryAddress ?? '';
       _selectedDob      = _parseDob(c.dateOfBirth);
       _selectedType     = widget.customer!.customerType;
+      // Phase #34 — prefill 3 field công ty
+      _companyNameCtrl.text    = c.companyName    ?? '';
+      _taxCodeCtrl.text        = c.taxCode        ?? '';
+      _companyAddressCtrl.text = c.companyAddress ?? '';
+      // Phase #45 — prefill email badge từ chuỗi ";"-separated
+      for (final part in (c.invoiceEmails ?? '').split(';')) {
+        final e = part.trim().toLowerCase();
+        if (e.isNotEmpty && !_invoiceEmails.contains(e)) _invoiceEmails.add(e);
+      }
     }
   }
 
@@ -611,6 +649,11 @@ class _CustomerFormSheetState extends State<_CustomerFormSheet> {
     _nameCtrl.dispose();
     _addressCtrl.dispose();
     _referrerPhoneCtrl.dispose(); // ← THÊM
+    // Phase #34
+    _companyNameCtrl.dispose();
+    _taxCodeCtrl.dispose();
+    _companyAddressCtrl.dispose();
+    _emailInputCtrl.dispose();   // Phase #45
     super.dispose();
   }
 
@@ -659,12 +702,84 @@ class _CustomerFormSheetState extends State<_CustomerFormSheet> {
     );
   }
 
+  // ── Phase #45 — Email nhận hóa đơn (badge input) ──────────────
+
+  bool _isValidEmail(String e) => _emailReg.hasMatch(e);
+
+  /// Commit 1 token thành badge. Trả về null nếu OK, hoặc message lỗi.
+  String? _commitEmailToken(String token) {
+    final e = token.trim().toLowerCase();
+    if (e.isEmpty) return null;
+    if (!_isValidEmail(e)) return 'Email không hợp lệ: $token';
+    if (_invoiceEmails.contains(e)) return 'Email bị trùng: $token';
+    _invoiceEmails.add(e);
+    return null;
+  }
+
+  /// Gõ tới dấu ";" → chốt các email trước đó thành badge, phần sau giữ lại gõ tiếp.
+  void _onEmailChanged(String v) {
+    if (!v.contains(';')) {
+      if (_emailError != null) setState(() => _emailError = null);
+      return;
+    }
+    final idx  = v.lastIndexOf(';');
+    final head = v.substring(0, idx);   // các token cần chốt
+    final tail = v.substring(idx + 1);  // phần đang gõ dở
+    String? err;
+    for (final part in head.split(';')) {
+      final e = _commitEmailToken(part);
+      if (e != null) err = e;
+    }
+    setState(() {
+      _emailError = err;
+      _emailInputCtrl.text = tail;
+      _emailInputCtrl.selection =
+          TextSelection.collapsed(offset: tail.length);
+    });
+  }
+
+  /// Chốt phần còn lại trong ô nhập (khi nhấn Done / lúc lưu).
+  /// Trả về true nếu không còn email sai định dạng.
+  bool _flushEmailInput() {
+    final text = _emailInputCtrl.text.trim();
+    if (text.isEmpty) {
+      if (_emailError != null) setState(() => _emailError = null);
+      return true;
+    }
+    String? err;
+    String keep = '';
+    for (final part in text.split(';')) {
+      final token = part.trim();
+      if (token.isEmpty) continue;
+      final e = _commitEmailToken(token);
+      if (e != null) {
+        err = e;
+        if (!_invoiceEmails.contains(token.toLowerCase())) keep = token;
+      }
+    }
+    setState(() {
+      _emailError = err;
+      _emailInputCtrl.text = keep;
+      _emailInputCtrl.selection =
+          TextSelection.collapsed(offset: keep.length);
+    });
+    return err == null;
+  }
+
+  void _removeEmail(String e) => setState(() => _invoiceEmails.remove(e));
+
   // ── Save ─────────────────────────────────────────────────────
 
   Future<void> _save() async {
     final phone = _phoneCtrl.text.trim();
     final name  = _nameCtrl.text.trim();
     if (phone.isEmpty || name.isEmpty) return;
+
+    // Phase #45 — chốt email đang gõ dở; nếu sai định dạng thì chặn lưu.
+    if (!_flushEmailInput()) {
+      _snack(_emailError ?? 'Email nhận hóa đơn không hợp lệ');
+      return;
+    }
 
     setState(() => _isSaving = true);
     try {
@@ -682,10 +797,26 @@ class _CustomerFormSheetState extends State<_CustomerFormSheet> {
       if (_resolvedReferrerPhone != null && _resolvedReferrerPhone!.isNotEmpty)
         body['referredByPhone'] = _resolvedReferrerPhone!;
 
-      await DioClient.instance.post(
+      // Phase #34 — 3 field công ty. Gửi "" (rỗng) để BE clear nếu user xóa.
+      body['companyName']    = _companyNameCtrl.text.trim();
+      body['taxCode']        = _taxCodeCtrl.text.trim();
+      body['companyAddress'] = _companyAddressCtrl.text.trim();
+      // Phase #45 — email nhận HĐ (";"-separated). Gửi "" để BE clear nếu xóa hết.
+      body['invoiceEmails']  = _invoiceEmails.join(';');
+
+      final res = await DioClient.instance.post(
         '${ApiConstants.posBase}/customers',
         body: body,
       );
+      // Phase #10 — BE trả HTTP 200 kèm envelope code (900–999 = OK, 400 = lỗi,
+      // vd MST trùng trong cửa hàng). Phải check code, không dựa isSuccess.
+      final ok = res.code >= 900 && res.code < 1000;
+      if (!ok) {
+        if (mounted) {
+          _snack(res.message.isNotEmpty ? res.message : 'Lưu khách thất bại');
+        }
+        return; // giữ sheet mở để user sửa (vd đổi MST)
+      }
       widget.onSaved();
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -850,6 +981,12 @@ class _CustomerFormSheetState extends State<_CustomerFormSheet> {
           // Thêm sau ô địa chỉ, trước referrer field
           const SizedBox(height: 12),
 
+          // ── Phase #45 — Email nhận hóa đơn ───────────────────
+          _buildInvoiceEmailField(
+              isDark: isDark, bg: bg, border: border,
+              teal: teal, txtSec: txtSec),
+          const SizedBox(height: 12),
+
           // ── Loại khách hàng ─────────────────────────────────
           if (_customerTypes.isNotEmpty)
             DropdownButtonFormField<String>(
@@ -888,6 +1025,11 @@ class _CustomerFormSheetState extends State<_CustomerFormSheet> {
               },
             ),
 
+          const SizedBox(height: 16),
+
+          // ── Phase #34 — Thông tin công ty (xuất HĐ GTGT) ────
+          _buildCompanySection(
+              isDark: isDark, cs: cs, bg: bg, border: border, txtSec: txtSec),
           const SizedBox(height: 12),
 
           // ── Người giới thiệu (chỉ hiện khi thêm mới) ────────
@@ -987,6 +1129,169 @@ class _CustomerFormSheetState extends State<_CustomerFormSheet> {
       _      => (Icons.person_rounded,      const Color(0xFF94A3B8)),
     };
     return Icon(icon, size: 16, color: color);
+  }
+
+  // Phase #45 — Ô nhập Email nhận hóa đơn dạng badge.
+  //   - Gõ email rồi dấu ";" → thành badge (kiểm tra định dạng).
+  //   - Nhiều email cách nhau bởi ";" → nhiều badge.
+  //   - Email sai định dạng → báo lỗi; email trùng → báo lỗi, không thêm.
+  //   - Bấm "x" trên badge để xóa.
+  Widget _buildInvoiceEmailField({
+    required bool isDark,
+    required Color bg,
+    required Color border,
+    required Color teal,
+    required Color txtSec,
+  }) {
+    final txtColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_invoiceEmails.isNotEmpty) ...[
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: _invoiceEmails.map((e) => Container(
+              padding: const EdgeInsets.only(
+                  left: 10, right: 4, top: 4, bottom: 4),
+              decoration: BoxDecoration(
+                color: teal.withOpacity(0.10),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: teal.withOpacity(0.35)),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.mail_outline_rounded, size: 13, color: teal),
+                const SizedBox(width: 5),
+                Text(e, style: TextStyle(
+                    fontSize: 12.5, color: txtColor,
+                    fontWeight: FontWeight.w500)),
+                const SizedBox(width: 2),
+                GestureDetector(
+                  onTap: () => _removeEmail(e),
+                  child: Padding(
+                    padding: const EdgeInsets.all(3),
+                    child: Icon(Icons.close_rounded,
+                        size: 14, color: txtSec),
+                  ),
+                ),
+              ]),
+            )).toList(),
+          ),
+          const SizedBox(height: 8),
+        ],
+        TextField(
+          controller: _emailInputCtrl,
+          keyboardType: TextInputType.emailAddress,
+          autocorrect: false,
+          textInputAction: TextInputAction.done,
+          style: TextStyle(fontSize: 14, color: txtColor),
+          onChanged: _onEmailChanged,
+          onSubmitted: (_) => _flushEmailInput(),
+          decoration: InputDecoration(
+            labelText: 'Email nhận hóa đơn',
+            hintText: 'nhập email rồi gõ dấu ;',
+            helperText: 'Nhiều email ngăn cách bởi dấu ";"',
+            helperStyle: TextStyle(
+                fontSize: 11, color: txtSec.withOpacity(0.8)),
+            errorText: _emailError,
+            prefixIcon: Icon(Icons.alternate_email_rounded,
+                size: 18, color: teal.withOpacity(0.7)),
+            filled: true, fillColor: bg,
+            contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14, vertical: 13),
+            border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: border)),
+            enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: border)),
+            focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Colors.teal, width: 1.5)),
+            labelStyle: TextStyle(fontSize: 13, color: txtSec),
+            hintStyle: TextStyle(
+                fontSize: 13, color: txtSec.withOpacity(0.6)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // Phase #34 — Section 3 field công ty (giống bên admin form).
+  // Nếu user nhập MST + tên công ty → đơn sẽ xuất HĐ GTGT.
+  // Để trống cả 3 → xuất HĐ khách lẻ như cũ.
+  Widget _buildCompanySection({
+    required bool isDark,
+    required ColorScheme cs,
+    required Color bg,
+    required Color border,
+    required Color txtSec,
+  }) {
+    final hasAny = _companyNameCtrl.text.isNotEmpty
+        || _taxCodeCtrl.text.isNotEmpty
+        || _companyAddressCtrl.text.isNotEmpty;
+    const purple = Color(0xFF7C3AED);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: BoxDecoration(
+        color: hasAny ? purple.withOpacity(0.05) : bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: hasAny ? purple.withOpacity(0.3) : border),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(hasAny ? Icons.business_rounded : Icons.business_outlined,
+              size: 16, color: purple),
+          const SizedBox(width: 6),
+          Text('Thông tin công ty (xuất HĐ GTGT)',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700,
+                  color: cs.onSurface)),
+          const Spacer(),
+          if (hasAny)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: purple.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: const Text('B2B',
+                  style: TextStyle(fontSize: 9.5,
+                      fontWeight: FontWeight.w800, color: purple)),
+            ),
+        ]),
+        const SizedBox(height: 4),
+        Text('Để trống cả 3 field → xuất HĐ khách lẻ',
+            style: TextStyle(fontSize: 10.5, color: txtSec.withOpacity(0.7))),
+        const SizedBox(height: 10),
+
+        _buildField(
+          controller: _companyNameCtrl,
+          label: 'Tên công ty',
+          hint:  'Công ty TNHH ABC',
+          icon:  Icons.domain_rounded,
+          isDark: isDark, cs: cs, bg: bg, border: border, teal: purple,
+        ),
+        const SizedBox(height: 8),
+        _buildField(
+          controller: _taxCodeCtrl,
+          label: 'Mã số thuế',
+          hint:  '0123456789',
+          icon:  Icons.badge_rounded,
+          keyboard: TextInputType.number,
+          formatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d\-]'))],
+          isDark: isDark, cs: cs, bg: bg, border: border, teal: purple,
+        ),
+        const SizedBox(height: 8),
+        _buildField(
+          controller: _companyAddressCtrl,
+          label: 'Địa chỉ công ty',
+          hint:  '123 Lê Lợi, Q1, TP.HCM',
+          icon:  Icons.location_city_rounded,
+          isDark: isDark, cs: cs, bg: bg, border: border, teal: purple,
+        ),
+      ]),
+    );
   }
 
 }

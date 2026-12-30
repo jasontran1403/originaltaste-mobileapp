@@ -25,6 +25,16 @@ class PosOrderItemModel {
   final String? looseUnit;       // "Miếng" / "Kg"
   final String? looseMainUnit;   // "Túi" / "Kg"
 
+  /// Phase 6.2 — món combo? snapshot lúc bán từ product.isCombo của danh mục.
+  /// Dùng để sync sheet biết có combo nào trong đơn để hiện 3 chip "Gộp/Tách".
+  final bool isCombo;
+
+  /// Phase 6.2 — "MERGED" / "SPLIT" / null:
+  ///   - "MERGED" = 1 dòng HĐ kèm "(NL...)"
+  ///   - "SPLIT"  = N dòng HĐ (mỗi NL 1 dòng)
+  ///   - null     = fallback về isCombo (đơn cũ trước Phase 6.2)
+  final String? comboSplitMode;
+
   const PosOrderItemModel({
     required this.id,
     required this.productId,
@@ -45,6 +55,8 @@ class PosOrderItemModel {
     this.looseQuantity,
     this.looseUnit,
     this.looseMainUnit,
+    this.isCombo = false,
+    this.comboSplitMode,
   });
 
   /// Format số gọn: 2.0 → "2", 0.250 → "0.25"
@@ -87,6 +99,9 @@ class PosOrderItemModel {
         looseQuantity: (j['looseQuantity'] as num?)?.toDouble(),
         looseUnit: j['looseUnit'] as String?,
         looseMainUnit: j['looseMainUnit'] as String?,
+        // Phase 6.2
+        isCombo: j['isCombo'] as bool? ?? false,
+        comboSplitMode: j['comboSplitMode'] as String?,
       );
 }
 
@@ -133,6 +148,15 @@ class PosOrderModel {
   final String? eInvoiceStatus;
   final int?    eInvoiceIssuedDate;
 
+  /// Phase #35 — Thông tin xuất hóa đơn snapshot trên đơn gốc (store 6).
+  /// Nguồn: PosOrder.invoice_tax_code / invoice_company_name / invoice_address
+  /// (populate khi tạo đơn từ pos_customer nếu khách có thông tin công ty).
+  /// Dùng để prefill form override trong sheet sync HĐ + hiển thị trong
+  /// popup "Xác nhận đồng bộ".
+  final String? invoiceTaxCode;
+  final String? invoiceCompanyName;
+  final String? invoiceCompanyAddress;
+
   const PosOrderModel({
     required this.id,
     required this.orderCode,
@@ -161,7 +185,16 @@ class PosOrderModel {
     this.eInvoiceNo,
     this.eInvoiceStatus,
     this.eInvoiceIssuedDate,
+    // Phase #35
+    this.invoiceTaxCode,
+    this.invoiceCompanyName,
+    this.invoiceCompanyAddress,
   });
+
+  /// Phase #35 — đơn gốc đã có thông tin xuất HĐ GTGT (không phải khách lẻ).
+  bool get hasInvoiceInfo =>
+      (invoiceTaxCode != null && invoiceTaxCode!.isNotEmpty) ||
+          (invoiceCompanyName != null && invoiceCompanyName!.isNotEmpty);
 
   bool get isAppOrder =>
       orderSource == 'SHOPEE_FOOD'
@@ -208,6 +241,11 @@ class PosOrderModel {
       eInvoiceIssuedDate: j['eInvoiceIssuedDate'] is int
           ? j['eInvoiceIssuedDate'] as int
           : int.tryParse(j['eInvoiceIssuedDate']?.toString() ?? ''),
+      // Phase #35 — Thông tin xuất HĐ snapshot (BE trả về từ PosOrder.invoice_*).
+      invoiceTaxCode: j['invoiceTaxCode'] as String?,
+      invoiceCompanyName: j['invoiceCompanyName'] as String?,
+      invoiceCompanyAddress: (j['invoiceCompanyAddress'] as String?)
+          ?? (j['invoiceAddress'] as String?),
     );
   }
 

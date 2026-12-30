@@ -4,15 +4,34 @@ import 'package:originaltaste/features/pos/screens/pos_product_grid_screen.dart'
 import 'package:originaltaste/features/pos/screens/pos_history_screen.dart';
 
 /// /pos route — màn hình bán hàng chính
-class PosScreen extends StatelessWidget {
+///
+/// FIX 2026-12-29: Trước đây đây là StatelessWidget — khi xoay ngang/dọc,
+/// `build()` chạy lại với 1 `PosProductGridScreen` MỚI (không có key), state
+/// cũ (discount, app đang chọn, món đã giảm giá, flag offline) bị huỷ theo.
+///
+/// Dùng StatefulWidget + IndexedStack để KEEP alive cả 2 nhánh:
+///   - PosProductGridScreen luôn tồn tại trong cây widget → state không mất
+///     khi màn hình đi ngang về dọc rồi dọc về ngang.
+///   - IndexedStack chỉ paint 1 nhánh tại 1 thời điểm, nên khi dọc user vẫn
+///     thấy prompt xoay máy như cũ.
+class PosScreen extends StatefulWidget {
   const PosScreen({super.key});
 
   @override
+  State<PosScreen> createState() => _PosScreenState();
+}
+
+class _PosScreenState extends State<PosScreen> {
+  @override
   Widget build(BuildContext context) {
-    if (MediaQuery.of(context).orientation == Orientation.portrait) {
-      return const _RotatePrompt();
-    }
-    return const PosProductGridScreen();
+    final isPortrait = MediaQuery.of(context).orientation == Orientation.portrait;
+    return IndexedStack(
+      index: isPortrait ? 0 : 1,
+      children: const [
+        _RotatePrompt(),
+        PosProductGridScreen(),
+      ],
+    );
   }
 }
 

@@ -27,6 +27,7 @@ import 'package:originaltaste/features/pos/widgets/pos_loose_sale_sheet.dart';
 import '../../../services/auth_service.dart';
 import '../../../shared/widgets/network_image_viewer.dart';
 import 'package:originaltaste/features/pos/widgets/external_orders_bar.dart';
+import 'package:originaltaste/data/models/pos/external_order_model.dart';
 
 class PosProductGridScreen extends StatefulWidget {
   const PosProductGridScreen({super.key});
@@ -607,6 +608,173 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
 
   void _removeFromCart(int idx) => setState(() => _cart.removeAt(idx));
 
+  // ══════════════════════════════════════════════════════════════
+  // ĐỔ ĐƠN GRAB VÀO GIỎ
+  // ══════════════════════════════════════════════════════════════
+
+  List<PosProductModel>? _grabProductsCache;
+
+  static String _normName(String? s) =>
+      (s ?? '').trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+  static double _parseMoneyStr(String? s) {
+    if (s == null) return 0;
+    final digits = s.replaceAll(RegExp(r'[^0-9]'), '');
+    return digits.isEmpty ? 0 : double.parse(digits);
+  }
+
+  Future<List<PosProductModel>> _loadGrabProducts() async {
+    try {
+      final all = await PosService.instance.getProducts();
+      return all.where((p) => p.isGrabFood).toList();
+    } catch (_) {
+      return _products.where((p) => p.isGrabFood).toList();
+    }
+  }
+
+  /// Dựng CartItem cho 1 món Grab: giá kênh Grab + tự chọn addon/biến thể
+  /// theo tên modifier trên đơn Grab (khớp tên nguyên liệu trong nhóm biến thể).
+  CartItem _buildGrabCartItem(PosProductModel p, ExternalOrderItem it) {
+    final price = PriceOption(
+        discountPercent: 0, price: p.priceFor('GRAB_FOOD'), label: 'Grab');
+    final mods = it.modifiers.map(_normName).toSet();
+
+    final selections = <VariantGroupSelection>[];
+    for (final g in p.variants) {
+      if (!g.isActive) continue;
+      final selIng = <int, int>{};
+      final addonItems = <AddonItem>[];
+      for (final ing in g.ingredients) {
+        if (mods.contains(_normName(ing.ingredientName))) {
+          selIng[ing.ingredientId] = 1;
+          if (g.isAddonGroup) {
+            final ap = ing.addonPriceGrab ?? ing.addonPrice;
+            addonItems.add(AddonItem(
+              ingredientId: ing.ingredientId,
+              ingredientName: ing.ingredientName,
+              baseAddonPrice: ing.addonPrice,
+              discountedAddonPrice: ap,
+              quantity: 1,
+            ));
+          }
+        }
+      }
+      if (selIng.isNotEmpty) {
+        selections.add(VariantGroupSelection(
+          variantId: g.id,
+          groupName: g.groupName,
+          isAddonGroup: g.isAddonGroup,
+          selectedIngredients: selIng,
+          addonItems: g.isAddonGroup ? addonItems : null,
+        ));
+      }
+    }
+
+    return CartItem(
+      product: p,
+      selectedPrice: price,
+      variantSelections: selections,
+      quantity: it.quantity <= 0 ? 1 : it.quantity,
+    );
+  }
+
+  /// Đổ 1 đơn Grab vào giỏ. Trả kết quả để màn đơn sàn quyết định đánh dấu xử lý.
+  Future<GrabImportResult> importGrabOrder(
+      ExternalOrderModel order, ExternalOrderDetail detail) async {
+    _grabProductsCache ??= await _loadGrabProducts();
+    final grabProducts = _grabProductsCache!;
+    if (!mounted) return GrabImportResult.nothingMatched;
+
+    PosProductModel? findProduct(String name) {
+      final n = _normName(name);
+      for (final p in grabProducts) {
+        final appName = (p.grabFoodName != null && p.grabFoodName!.trim().isNotEmpty)
+            ? p.grabFoodName! : p.name;
+        if (_normName(appName) == n) return p;
+      }
+      return null;
+    }
+
+    final matched = <MapEntry<PosProductModel, ExternalOrderItem>>[];
+    final unmatched = <String>[];
+    bool hasCombo = false;
+    for (final it in detail.items) {
+      final p = findProduct(it.name);
+      if (p == null) {
+        unmatched.add('${it.quantity}x ${it.name}');
+        continue;
+      }
+      if (p.isCombo) hasCombo = true;
+      matched.add(MapEntry(p, it));
+    }
+
+    // Combo → tự xử lý tay (đánh dấu đã xử lý + gỡ khỏi list ở phía gọi).
+    if (hasCombo) {
+      _snack('Đơn có combo — vui lòng tự xử lý tay (đã gỡ khỏi danh sách).');
+      return GrabImportResult.comboManual;
+    }
+    if (matched.isEmpty) {
+      _snack('Không khớp được món nào trên menu Grab. Vui lòng xử lý tay.',
+          isError: true);
+      return GrabImportResult.nothingMatched;
+    }
+
+    // Giỏ đang có món → hỏi xóa để nạp đơn Grab.
+    if (_cart.isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Giỏ đang có món'),
+          content: const Text(
+              'Xóa giỏ hiện tại để nạp đơn Grab? (Hủy để giữ nguyên)'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Hủy')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Xóa & nạp')),
+          ],
+        ),
+      );
+      if (ok != true) return GrabImportResult.nothingMatched;
+    }
+    if (!mounted) return GrabImportResult.nothingMatched;
+
+    setState(() {
+      _cart.clear();
+      _orderSource = PosOrderSource.grabFood;
+      _appOrderCode = detail.displayId.isNotEmpty ? detail.displayId : order.displayId;
+      for (final m in matched) {
+        _cart.add(_buildGrabCartItem(m.key, m.value));
+      }
+      final promo = _parseMoneyStr(detail.promotionDisplay);
+      if (promo > 0) _appDiscountAmount += promo;
+    });
+
+    if (unmatched.isNotEmpty) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Có món chưa khớp menu'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Các món sau chưa tìm thấy trên menu Grab, '
+                  'vui lòng thêm tay:'),
+              const SizedBox(height: 8),
+              ...unmatched.map((e) => Text('• $e')),
+            ],
+          ),
+          actions: [
+            FilledButton(onPressed: () => Navigator.pop(ctx),
+                child: const Text('Đã hiểu')),
+          ],
+        ),
+      );
+    }
+    return GrabImportResult.imported;
+  }
+
   bool _selectionsEqual(
       List<VariantGroupSelection> a, List<VariantGroupSelection> b) {
     if (a.length != b.length) return false;
@@ -1157,7 +1325,7 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
       final appMenu = p.activeMenuFor(_appPlatformOrNull);
       effectivePrice = appMenu != null
           ? PriceOption(discountPercent: 0, price: appMenu.price,
-              label: 'Giá ${_orderSource.label}')
+          label: 'Giá ${_orderSource.label}')
           : fixedPrice ?? p.priceOptions.first;
     } else {
       effectivePrice = fixedPrice ?? PriceOption(
@@ -1546,10 +1714,10 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
           ),
 
           // ── Đơn sàn (App): nút tròn floating góc trái dưới ──
-          const Positioned(
+          Positioned(
             left: 20,
             bottom: 80,
-            child: ExternalOrdersBar(),
+            child: ExternalOrdersBar(onImportGrab: importGrabOrder),
           ),
         ],
       ),
@@ -2134,7 +2302,7 @@ class _PosProductGridScreenState extends State<PosProductGridScreen> {
                       setState(() {
                         if (platform == null) return;
                         _cart.removeWhere(
-                            (item) => item.product.activeMenuFor(platform) == null);
+                                (item) => item.product.activeMenuFor(platform) == null);
                       });
                     },
                     onUpdatePrices: (platform) {
@@ -3178,15 +3346,59 @@ List<VariantGroupSelection> buildQuickAddSelections(PosProductModel p) {
     result.add(VariantGroupSelection(
         variantId: v.id, groupName: v.groupName,
         isAddonGroup: false,
-        selectedIngredients: _autoAllocateByOrder(v)));
+        selectedIngredients: _autoSelectForVariant(v)));
   if (result.isEmpty && regular.isNotEmpty) {
     final first = regular.first;
     result.add(VariantGroupSelection(
         variantId: first.id, groupName: first.groupName,
         isAddonGroup: false,
-        selectedIngredients: _autoFill(first)));
+        selectedIngredients: _autoSelectForVariant(first, useMax: true)));
   }
   return result;
+}
+
+/// Phase #23.7 — Auto-select cho quick-add, tôn trọng template semantic:
+///  - Variant multi-template (≥2 distinct templateId): chọn TEMPLATE ĐẦU TIÊN,
+///    include all NL thuộc template đó (shared + unique).
+///  - Variant 1 template hoặc không có template: fallback _autoAllocateByOrder.
+Map<int, int> _autoSelectForVariant(PosVariantModel v, {bool useMax = false}) {
+  // Detect multi-template
+  final tplIds = v.ingredients
+      .map((i) => i.templateId)
+      .where((id) => id != null)
+      .toSet();
+  if (tplIds.length > 1) {
+    // Pick first template (theo displayOrder của ingredient đầu tiên)
+    final sortedIngs = [...v.ingredients]
+      ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+    final firstTplId = sortedIngs
+        .firstWhere((i) => i.templateId != null, orElse: () => sortedIngs.first)
+        .templateId;
+    if (firstTplId == null) return _autoAllocateByOrder(v);
+
+    // Detect shared NL (xuất hiện ở >1 template)
+    final count = <int, Set<int?>>{};
+    for (final ing in v.ingredients) {
+      count.putIfAbsent(ing.ingredientId, () => <int?>{}).add(ing.templateId);
+    }
+    final sharedIds = count.entries
+        .where((e) => e.value.length > 1)
+        .map((e) => e.key)
+        .toSet();
+
+    final sel = <int, int>{};
+    // Shared NL luôn có (qty=1)
+    for (final id in sharedIds) sel[id] = 1;
+    // Unique NL của firstTpl
+    for (final ing in v.ingredients) {
+      if (ing.templateId == firstTplId &&
+          !sharedIds.contains(ing.ingredientId)) {
+        sel[ing.ingredientId] = 1;
+      }
+    }
+    return sel;
+  }
+  return useMax ? _autoFill(v) : _autoAllocateByOrder(v);
 }
 
 bool canQuickAdd(PosProductModel p) {
@@ -3203,6 +3415,15 @@ PosVariantModel? _getDefaultVariant(PosProductModel p) {
 
 bool _isFullAuto(PosVariantModel v) {
   if (v.isAddonGroup || v.ingredients.isEmpty) return false;
+  // Phase #23.7 — Multi-template variant: KHÔNG full-auto, buộc user mở popup
+  // để chọn template (radio). Quick-add sẽ fallback vào first template nhưng
+  // ko đảm bảo đúng ý user → không coi là auto-safe.
+  final tplIds = v.ingredients
+      .map((i) => i.templateId)
+      .where((id) => id != null)
+      .toSet();
+  if (tplIds.length > 1) return false;
+
   final total = v.ingredients.fold(
       0, (s, i) => s + (i.maxSelectableCount ?? 0));
   return v.minSelect > 0 &&

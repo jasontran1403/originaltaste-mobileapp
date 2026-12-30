@@ -175,7 +175,14 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
   bool   _loadingShifts = true;
   bool   _loadingOrders = false;
   String _search        = '';
-  String _selectedDate  = DateTime.now().toString().substring(0, 10);
+  // Phase #15 — chọn theo KHOẢNG ngày (from..to). Mặc định = hôm nay.
+  String _fromDate = DateTime.now().toString().substring(0, 10);
+  String _toDate   = DateTime.now().toString().substring(0, 10);
+  String get _dateLabel =>
+      _fromDate == _toDate ? _fromDate : '$_fromDate → $_toDate';
+  // Phase #11 — track các order đang trong flow đồng bộ để chống double-click
+  // (user bấm "Sync HĐ" 2 lần trước khi BE cập nhật eInvoiceStatus → trùng).
+  final Set<int> _syncingIds = <int>{};
 
   @override
   void initState() {
@@ -197,8 +204,50 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
   //          • Hủy     : đóng modal, sheet chi tiết GIỮ NGUYÊN để sửa tiếp
   //          • Xác nhận: sheet đóng và trả override → mới gọi API đồng bộ
   //   Đóng sheet bằng nút X / vuốt xuống → overrides == null → không làm gì.
+  /// Đơn có phải phát sinh TRONG NGÀY hôm nay không (giờ máy = giờ VN).
+  bool _isToday(int createdAtMs) {
+    if (createdAtMs <= 0) return false;
+    final now = DateTime.now();
+    final d = DateTime.fromMillisecondsSinceEpoch(createdAtMs);
+    return d.year == now.year && d.month == now.month && d.day == now.day;
+  }
+
   Future<void> _syncOrder(PosOrderModel order) async {
     final messenger = ScaffoldMessenger.of(context);
+
+    // Phase #11 — Guard: đơn đã có eInvoice (ISSUED/QUEUED/ISSUING/DRAFT) hoặc
+    // đang trong flow sync → không cho bấm lại.
+    final st = order.eInvoiceStatus;
+    if (st == 'ISSUED' || st == 'QUEUED' || st == 'ISSUING' || st == 'DRAFT') {
+      messenger.showSnackBar(SnackBar(
+        content: Text(st == 'ISSUED'
+            ? 'Đơn ${order.orderCode} đã có hóa đơn, không thể đồng bộ lại.'
+            : 'Đơn ${order.orderCode} đang chờ phát hành, vui lòng chờ.'),
+        backgroundColor: Colors.orange,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ));
+      return;
+    }
+    if (_syncingIds.contains(order.id)) return;  // chống double-click
+
+    // Chặn tại client khi đồng hồ đã qua 00:00 (đơn không còn là đơn trong ngày).
+    // Hiện lỗi + render lại danh sách để nút sync của các đơn cũ biến mất.
+    if (!_isToday(order.createdAt)) {
+      if (mounted) setState(() {});
+      messenger.showSnackBar(SnackBar(
+        content: Text(
+          'Chỉ được xuất hóa đơn cho đơn trong ngày. '
+              'Đơn ${order.orderCode} đã sang ngày khác, không thể đồng bộ.',
+        ),
+        backgroundColor: Colors.orange,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ));
+      return;
+    }
+
     final lastIssued = await PosService.instance.getLastSyncedInvoiceTime();
     if (!mounted) return;
     if (lastIssued != null && order.createdAt > 0 && order.createdAt < lastIssued) {
@@ -215,15 +264,31 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
       ));
       return;
     }
-    final overrides = await showModalBottomSheet<List<Map<String, dynamic>>>(
+    // Phase #24 — sheet trả Map {items, comboSplitMode, removedItemIds}.
+    // Phase #35 — thêm invoiceOverride (nếu user bật form override).
+    final result = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _SyncInvoiceSheet(order: order),
     );
-    if (overrides == null) return;
+    if (result == null) return;
+    final items = (result['items'] as List?)?.cast<Map<String, dynamic>>();
+    final comboMode = result['comboSplitMode'] as String?;
+    final removedIds = (result['removedItemIds'] as List?)?.cast<int>();
+    final invoiceOverride = result['invoiceOverride'] as Map<String, dynamic>?;  // Phase #35
+    final bakeBillDiscount = result['bakeBillDiscount'] == true;  // Phase #14
+    // Phase #11 — Mark syncing, disable nút ngay lập tức (optimistic).
+    setState(() => _syncingIds.add(order.id));
     try {
-      await PosService.instance.syncOrderInvoice(order.id, items: overrides);
+      await PosService.instance.syncOrderInvoice(
+        order.id,
+        items: items,
+        comboSplitMode: comboMode,
+        removedItemIds: removedIds,  // Phase #24
+        invoiceOverride: invoiceOverride,  // Phase #35
+        bakeBillDiscount: bakeBillDiscount,  // Phase #14
+      );
       if (!mounted) return;
       messenger.showSnackBar(SnackBar(
         content: Text('Đã đồng bộ đơn ${order.orderCode} sang hóa đơn'),
@@ -235,19 +300,29 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
       if (shiftId != null) await _loadOrders(shiftId);
     } catch (e) {
       if (!mounted) return;
+      // Render lại danh sách: nếu lỗi do đơn đã sang ngày khác (BE chặn),
+      // nút sync của các đơn cũ sẽ biến mất sau khi tính lại _isToday.
+      setState(() {});
       messenger.showSnackBar(SnackBar(
         content: Text(e.toString().replaceFirst('Exception: ', '')),
         backgroundColor: Colors.orange,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ));
+    } finally {
+      if (mounted) setState(() => _syncingIds.remove(order.id));
     }
   }
 
   Future<void> _loadShifts() async {
     setState(() => _loadingShifts = true);
     try {
-      final list = await PosService.instance.getShiftsByDate(_selectedDate);
+      final list = await PosService.instance.getShiftsByRange(_fromDate, _toDate);
+      // Phase #15 — ca mới nhất lên đầu (ngày mới → cũ, cùng ngày giờ mở mới → cũ).
+      list.sort((a, b) {
+        final d = b.shiftDate.compareTo(a.shiftDate);
+        return d != 0 ? d : b.openTime.compareTo(a.openTime);
+      });
       if (mounted) setState(() {
         _shifts        = list;
         _loadingShifts = false;
@@ -272,7 +347,7 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
     final passcode = await showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _DeletePasswordDialog(orderCode: order.orderCode),
+      builder: (_) => _DeletePasswordDialog(subtitle: order.orderCode),
     );
     if (passcode == null || !mounted) return;
 
@@ -556,52 +631,76 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
     }
   }
 
-  Future<void> _pickDate() async {
-    DateTime? picked;
-    await showDialog(
+  String _ymd(DateTime d) => d.toString().substring(0, 10);
+
+  // Phase #15 — đặt khoảng ngày rồi load lại ca.
+  void _applyRange(DateTime from, DateTime to) {
+    setState(() {
+      _fromDate = _ymd(from);
+      _toDate   = _ymd(to);
+    });
+    _loadShifts();
+  }
+
+  // Phase #15 — chọn khoảng ngày tùy ý (from..to).
+  Future<void> _pickDateRange() async {
+    final now = DateTime.now();
+    DateTime start, end;
+    try {
+      start = DateTime.parse(_fromDate);
+      end   = DateTime.parse(_toDate);
+    } catch (_) { start = now; end = now; }
+    final picked = await showDateRangePicker(
       context: context,
-      builder: (dialogCtx) {
-        final cs      = Theme.of(context).colorScheme;
-        final surface = widget.surfaceColor;
-        final textPri = widget.isDark ? Colors.white : const Color(0xFF0F172A);
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          backgroundColor: surface,
-          contentPadding: EdgeInsets.zero,
-          content: ClipRRect(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-            child: SizedBox(
-              width: 320,
-              child: Theme(
-                data: Theme.of(context).copyWith(
-                  colorScheme: Theme.of(context).colorScheme.copyWith(
-                    primary: cs.primary,
-                    onSurface: textPri,
-                  ),
-                ),
-                child: CalendarDatePicker(
-                  initialDate: DateTime.parse(_selectedDate),
-                  firstDate: DateTime(2024),
-                  lastDate: DateTime.now(),
-                  onDateChanged: (d) => picked = d,
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogCtx), child: const Text('Hủy')),
-            TextButton(
-              onPressed: () => Navigator.pop(dialogCtx),
-              child: Text('Chọn', style: TextStyle(color: cs.primary, fontWeight: FontWeight.w700)),
-            ),
-          ],
+      firstDate: DateTime(2024),
+      lastDate: now,
+      initialDateRange: DateTimeRange(start: start, end: end),
+    );
+    if (picked != null && mounted) _applyRange(picked.start, picked.end);
+  }
+
+  // Phase #15 — menu chọn ngày: Hôm nay / Tuần này / Tháng này / khoảng tùy ý.
+  Future<void> _pickDate() async {
+    final cs      = Theme.of(context).colorScheme;
+    final surface = widget.surfaceColor;
+    final textPri = widget.isDark ? Colors.white : const Color(0xFF0F172A);
+    final now     = DateTime.now();
+
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        Widget quick(String label, IconData ic, VoidCallback onTap) => ListTile(
+          leading: Icon(ic, color: cs.primary, size: 20),
+          title: Text(label, style: TextStyle(
+              color: textPri, fontSize: 14, fontWeight: FontWeight.w600)),
+          onTap: () { Navigator.pop(ctx); onTap(); },
+        );
+        return SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const SizedBox(height: 10),
+            Container(width: 40, height: 4, decoration: BoxDecoration(
+                color: widget.borderColor,
+                borderRadius: BorderRadius.circular(2))),
+            const SizedBox(height: 6),
+            quick('Hôm nay', Icons.today_rounded, () => _applyRange(now, now)),
+            quick('Tuần này', Icons.view_week_rounded, () {
+              final monday = now.subtract(Duration(days: now.weekday - 1));
+              _applyRange(
+                  DateTime(monday.year, monday.month, monday.day), now);
+            }),
+            quick('Tháng này', Icons.calendar_month_rounded,
+                    () => _applyRange(DateTime(now.year, now.month, 1), now)),
+            Divider(height: 1, color: widget.borderColor),
+            quick('Chọn khoảng ngày…', Icons.date_range_rounded, _pickDateRange),
+            const SizedBox(height: 8),
+          ]),
         );
       },
     );
-    if (picked != null && mounted) {
-      setState(() => _selectedDate = picked!.toString().substring(0, 10));
-      _loadShifts();
-    }
   }
 
   String _fmt(double v)    => v.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
@@ -658,8 +757,9 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
                 child: Row(children: [
                   Icon(Icons.calendar_month_outlined, size: 14, color: cs.primary),
                   const SizedBox(width: 7),
-                  Expanded(child: Text(_selectedDate,
-                      style: TextStyle(fontSize: 12, color: cs.primary, fontWeight: FontWeight.w700))),
+                  Expanded(child: Text(_dateLabel,
+                      style: TextStyle(fontSize: 12, color: cs.primary, fontWeight: FontWeight.w700),
+                      overflow: TextOverflow.ellipsis)),
                   Icon(Icons.expand_more_rounded, color: cs.primary, size: 16),
                 ]),
               ),
@@ -736,17 +836,20 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
                           Text('${_fmtTime(s.openTime)} – ${s.closeTime != null ? _fmtTime(s.closeTime!) : "..."}',
                               style: TextStyle(fontSize: 11, color: textSecondary)),
                         ]),
-                        const SizedBox(height: 3),
+                        const SizedBox(height: 5),
+                        // Phase #15 — 2 dòng: trên = doanh thu (sau giảm giá, đã
+                        // gồm thuế), dưới = số đơn.
+                        Text('${_fmt(s.totalRevenue)}đ',
+                            style: TextStyle(fontSize: 14,
+                                color: isSel ? cs.primary : textPrimary,
+                                fontWeight: FontWeight.w800),
+                            overflow: TextOverflow.ellipsis),
+                        const SizedBox(height: 2),
                         Row(children: [
                           Icon(Icons.receipt_long_outlined, size: 11, color: textSecondary),
                           const SizedBox(width: 4),
-                          Text('${s.totalOrders} đơn', style: TextStyle(fontSize: 11, color: textSecondary)),
-                          const SizedBox(width: 6),
-                          Expanded(child: Text('${_fmt(s.totalRevenue)}đ',
-                              style: TextStyle(fontSize: 11,
-                                  color: isSel ? cs.primary : textSecondary,
-                                  fontWeight: isSel ? FontWeight.w700 : FontWeight.normal),
-                              overflow: TextOverflow.ellipsis)),
+                          Text('${s.totalOrders} đơn',
+                              style: TextStyle(fontSize: 11, color: textSecondary)),
                         ]),
                       ]),
                     ),
@@ -855,7 +958,12 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
                     onDelete: () => _deleteOrder(_filtered[i]),
                     onTogglePayment: () => _togglePayment(_filtered[i]),
                     // 2026-11-20: chỉ store nguồn (vd 6) mới có nút đồng bộ HĐ.
-                    onSync: _isSource ? () => _syncOrder(_filtered[i]) : null,
+                    // 2026-12-18: chỉ hiện nút sync cho đơn TRONG NGÀY (hôm nay).
+                    // Phase #11: ẩn khi đang trong flow sync để chống double-click.
+                    onSync: (_isSource && _isToday(_filtered[i].createdAt)
+                        && !_syncingIds.contains(_filtered[i].id))
+                        ? () => _syncOrder(_filtered[i])
+                        : null,
                   ),
                 ),
               ),
@@ -913,7 +1021,14 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
           final ingMap     = ing as Map<String, dynamic>;
           final addonPrice = (ingMap['addonPrice'] as num?)?.toDouble();
           final name  = ingMap['ingredientName'] as String? ?? '';
-          final count = ingMap['selectedCount']  as int?    ?? 1;
+          final rawCount = ingMap['selectedCount']  as int?    ?? 1;
+          // Phase #17 — GROUP member × overrideQty (xem _buildOrderItem).
+          final comboInvGroup = ingMap['comboInvoiceGroup'] as String?;
+          final comboInvQty   = ingMap['comboInvoiceGroupQty'] as int?;
+          final int count = (comboInvGroup != null && comboInvGroup.isNotEmpty
+              && comboInvQty != null && comboInvQty > 1)
+              ? rawCount * comboInvQty
+              : rawCount;
           final countPerUnit = item.quantity > 0
               ? (count / item.quantity).round()
               : count;
@@ -1148,8 +1263,21 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
 // ═══════════════════════════════════════════════════════════════
 
 class _DeletePasswordDialog extends StatefulWidget {
-  final String orderCode;
-  const _DeletePasswordDialog({required this.orderCode});
+  /// Phase #26 — generic: nhận title/subtitle/warning/confirmLabel để
+  /// tái sử dụng cho cả "Xóa đơn hàng" và "Xóa lần nhập kho".
+  final String title;
+  final String subtitle;
+  final String warning;
+  final String confirmLabel;
+
+  const _DeletePasswordDialog({
+    this.title = 'Xóa đơn hàng',
+    required this.subtitle,
+    this.warning = 'Hành động này không thể hoàn tác.\n'
+        'Đơn hàng sẽ bị xóa vĩnh viễn khỏi hệ thống.',
+    this.confirmLabel = 'Xóa vĩnh viễn',
+  });
+
   @override
   State<_DeletePasswordDialog> createState() => _DeletePasswordDialogState();
 }
@@ -1197,9 +1325,9 @@ class _DeletePasswordDialogState extends State<_DeletePasswordDialog> {
         ),
         const SizedBox(width: 12),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Xóa đơn hàng',
+          Text(widget.title,
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: txtPri)),
-          Text(widget.orderCode,
+          Text(widget.subtitle,
               style: TextStyle(fontSize: 12, color: txtSec, fontWeight: FontWeight.w500)),
         ])),
       ]),
@@ -1217,7 +1345,7 @@ class _DeletePasswordDialogState extends State<_DeletePasswordDialog> {
             const Icon(Icons.warning_amber_rounded, color: Colors.red, size: 16),
             const SizedBox(width: 8),
             Expanded(child: Text(
-              'Hành động này không thể hoàn tác.\nĐơn hàng sẽ bị xóa vĩnh viễn khỏi hệ thống.',
+              widget.warning,
               style: TextStyle(fontSize: 12, color: Colors.red.shade700, height: 1.4),
             )),
           ]),
@@ -1229,9 +1357,18 @@ class _DeletePasswordDialogState extends State<_DeletePasswordDialog> {
           obscureText: _obscure,
           autofocus: true,
           keyboardType: TextInputType.number,
+          // Phase #29.1 — chỉ số (0-9), max 6 ký tự.
+          // FilteringTextInputFormatter.digitsOnly chặn cả paste chữ.
+          // LengthLimitingTextInputFormatter(6) chặn cả gõ lẫn paste vượt 6.
+          maxLength: 6,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(6),
+          ],
           style: TextStyle(fontSize: 16, color: txtPri, letterSpacing: 6, fontWeight: FontWeight.w700),
           onSubmitted: (_) => _confirm(),
           decoration: InputDecoration(
+            counterText: '',  // ẩn counter "0/6" mặc định
             labelText: 'Mật khẩu xác nhận',
             hintText: '· · · · · ·',
             hintStyle: TextStyle(letterSpacing: 6, color: txtSec.withOpacity(0.4), fontWeight: FontWeight.w400),
@@ -1277,8 +1414,8 @@ class _DeletePasswordDialogState extends State<_DeletePasswordDialog> {
         FilledButton.icon(
           onPressed: _confirm,
           icon: const Icon(Icons.delete_forever_rounded, size: 16),
-          label: const Text('Xóa vĩnh viễn',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          label: Text(widget.confirmLabel,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
           style: FilledButton.styleFrom(
             backgroundColor: Colors.red,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -1602,6 +1739,60 @@ class _StockImportHistoryTabState extends State<_StockImportHistoryTab>
 
   String _fmt(double v) => v.toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '');
 
+  /// Phase 6.2 + #26 — Xóa 1 batch nhập kho (tất cả NL cùng importedAt).
+  /// Phase #26: dùng _DeletePasswordDialog giống xóa đơn hàng → bắt nhập
+  /// passcode xác nhận. BE validate passcode, khớp rồi mới xóa.
+  Future<void> _deleteBatch(dynamic importedAt, int batchIndex) async {
+    final passcode = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _DeletePasswordDialog(
+        title: 'Xóa lần nhập kho',
+        subtitle: 'Lần nhập #$batchIndex',
+        warning: 'Lần nhập này sẽ bị xóa khỏi ca.\n'
+            'Số liệu tồn/báo cáo sẽ tự động tính lại.\n'
+            'Thao tác này KHÔNG thể hoàn tác.',
+        confirmLabel: 'Xóa vĩnh viễn',
+      ),
+    );
+    if (passcode == null || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final at = importedAt is int ? importedAt : (importedAt as num).toInt();
+      final removed = await PosService.instance.deleteStockImportBatch(at, passcode);
+      if (!mounted) return;
+      // Phase #28 — phân biệt rõ removed=0 (batch đã bị xóa trước đó / không
+      // tìm thấy) với removed>0 (xóa thật). Trước đây toast xanh cho cả 2 case
+      // gây hiểu lầm "xóa được mà không cần passcode đúng".
+      if (removed <= 0) {
+        messenger.showSnackBar(SnackBar(
+          content: const Text(
+              'Không có mục nào bị xóa. Lần nhập này có thể đã được xóa trước đó.'),
+          backgroundColor: const Color(0xFFF59E0B),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ));
+      } else {
+        messenger.showSnackBar(SnackBar(
+          content: Text('Đã xóa $removed mục khỏi lần nhập.'),
+          backgroundColor: const Color(0xFF10B981),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ));
+      }
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(
+        content: Text(e.toString().replaceFirst('Exception: ', '')),
+        backgroundColor: Colors.orange,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -1658,6 +1849,16 @@ class _StockImportHistoryTabState extends State<_StockImportHistoryTab>
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(color: cs.primary.withOpacity(0.08), borderRadius: BorderRadius.circular(20)),
                     child: Text('${items.length} loại', style: TextStyle(fontSize: 11, color: cs.primary, fontWeight: FontWeight.w700)),
+                  ),
+                  // Phase 6.2 — nút xóa cả batch
+                  const SizedBox(width: 6),
+                  IconButton(
+                    onPressed: () => _deleteBatch(importedAt, r['batchIndex'] as int? ?? (i + 1)),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    color: const Color(0xFFEF4444),
+                    tooltip: 'Xóa lần nhập này',
+                    padding: const EdgeInsets.all(4),
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                   ),
                 ]),
               ),
@@ -2332,12 +2533,16 @@ class _OrderDetailSheet extends StatelessWidget {
             ],
 
 // ── Giảm giá Offline (loyalty/manual) ───────────────────
-            if (!order.isAppOrder && order.discountAmount > 0) ...[
+// 2026-12-30 (Phase #6) — hiển thị giảm = tạm tính − tổng cộng − e-voucher
+// (đã gồm cả phần làm tròn lên nghìn) để: tạm tính − giảm = tổng cộng KHỚP
+// tuyệt đối với số khách trả, không còn lệch (vd 47.689 → 47.000).
+            if (!order.isAppOrder &&
+                (order.totalAmount - order.finalAmount - order.eVoucherDiscountAmount) > 0) ...[
               const SizedBox(height: 6),
               Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                 const Text('Giảm giá',
                     style: TextStyle(fontSize: 13, color: Colors.blueAccent)),
-                Text('-${formatMoney(order.discountAmount)}đ',
+                Text('-${formatMoney(order.totalAmount - order.finalAmount - order.eVoucherDiscountAmount)}đ',
                     style: const TextStyle(fontSize: 13,
                         color: Colors.blueAccent, fontWeight: FontWeight.w600)),
               ]),
@@ -2503,8 +2708,12 @@ class _OrderDetailSheet extends StatelessWidget {
     if (isAppOrder) {
       return item.defaultPrice * item.quantity + addonTotal;
     } else if (isTakeAwayOrDineIn && hasWeightBased && totalWeightAmount > 0) {
-      // Định lượng: defaultPrice * tổng số kg
-      return item.defaultPrice * totalWeightAmount + addonTotal;
+      // Phase #39 — món bán theo định lượng: giá thực tế đã đc weight sheet
+      //            tính = basePrice × actualWeight / defaultDeduct, lưu vào
+      //            finalUnitPrice. Dùng finalUnitPrice × quantity (= actual paid).
+      //            Công thức cũ `defaultPrice × totalWeight` sai ở chỗ thiếu
+      //            chia cho defaultDeduct → ra 50.000 thay vì 100.000 cho 0.2kg.
+      return item.finalUnitPrice * item.quantity + addonTotal;
     } else {
       return item.defaultPrice * item.quantity + addonTotal;
     }
@@ -2530,9 +2739,18 @@ class _OrderDetailSheet extends StatelessWidget {
       for (final ing in ingredients) {
         final ingMap = ing as Map<String, dynamic>;
         final ingredientName = ingMap['ingredientName'] as String? ?? '';
-        final selectedCount = ingMap['selectedCount'] as int? ?? 1;
+        final rawCount = ingMap['selectedCount'] as int? ?? 1;
         final addonPrice = (ingMap['addonPrice'] as num?)?.toDouble() ?? 0.0;
         final unitWeights = ingMap['unitWeights'] as List<dynamic>?;
+        // Phase #17 — Nếu NL thuộc GROUP template (có comboInvoiceGroup non-blank
+        // + comboInvoiceGroupQty > 1) → nhân selectedCount × overrideQty để hiển
+        // thị TỔNG NL đúng. DB lưu per × orderQty (chưa × overrideQty).
+        final comboInvGroup = ingMap['comboInvoiceGroup'] as String?;
+        final comboInvQty   = ingMap['comboInvoiceGroupQty'] as int?;
+        final int selectedCount = (comboInvGroup != null && comboInvGroup.isNotEmpty
+            && comboInvQty != null && comboInvQty > 1)
+            ? rawCount * comboInvQty
+            : rawCount;
 
         double? totalWeight;
         if (unitWeights != null && unitWeights.isNotEmpty) {
@@ -2618,9 +2836,11 @@ class _OrderDetailSheet extends StatelessWidget {
     if (isAppOrder) {
       displayItemTotal = defaultPrice * item.quantity;
     } else if (isTakeAwayOrDineIn && hasWeightBased && totalWeightAmount > 0) {
-      // ⭐ TAKE_AWAY/DINE_IN bán theo định lượng
-      // Tạm tính = defaultPrice * tổng số kg đã cân
-      displayItemTotal = defaultPrice * totalWeightAmount;
+      // Phase #39 — món bán theo định lượng: dùng finalUnitPrice (đã là tiền
+      //            thực trả, weight sheet đã nhân weight/deduct). Công thức
+      //            cũ `defaultPrice × totalWeight` thiếu / defaultDeduct nên
+      //            ra 50.000 thay vì 100.000 cho 0.2kg (deduct chuẩn 0.5kg).
+      displayItemTotal = item.finalUnitPrice * item.quantity;
     } else if (isTakeAwayOrDineIn && item.discountPercent > 0) {
       // TAKE_AWAY/DINE_IN có giảm giá
       displayItemTotal = defaultPrice * item.quantity;
@@ -3224,30 +3444,125 @@ class _SyncInvoiceSheet extends StatefulWidget {
 
 class _SyncInvoiceSheetState extends State<_SyncInvoiceSheet> {
   final _fmt = NumberFormat.decimalPattern('vi_VN');
-  static const List<int> _vatOptions = [0, 8, 10, 12];
   late final List<TextEditingController> _ctrls;
   late final List<int> _vatPcts;
+  // Phase #45 — controller cho ô nhập thuế tự do 0..15% mỗi dòng.
+  late final List<TextEditingController> _vatCtrls;
+
+  // Phase #24 — bỏ "Giữ nguyên", chỉ còn 'MERGED' / 'SPLIT', default = 'SPLIT'.
+  String _bulkComboMode = 'SPLIT';
+
+  // Phase #24 — ids item user đã bỏ khỏi giỏ (set của index trong widget.order.items).
+  final Set<int> _removedIndices = <int>{};
+
+  // ─────────────────────────────────────────────────────────────────
+  // Phase #35 — Override thông tin xuất hóa đơn
+  // ─────────────────────────────────────────────────────────────────
+  //   - Mặc định tắt (toggle off) → BE dùng info từ source (customer đã lưu).
+  //   - Bật toggle → 4 input hiện, prefill từ đơn gốc (nếu có):
+  //       + buyerName     ← customerName (tên khách POS)
+  //       + taxCode       ← invoiceTaxCode
+  //       + companyName   ← invoiceCompanyName
+  //       + companyAddress← invoiceCompanyAddress
+  //   - Nếu toggle on + taxCode có giá trị → HĐ B2B theo override.
+  //   - Nếu toggle on + taxCode blank → HĐ khách lẻ (clear override).
+  //   - Toggle off → giữ hành vi cũ (source hoặc populate từ customer).
+  bool _invoiceOverrideOn = false;
+  // Phase #14 — bỏ dòng "Chiết khấu hóa đơn", phân bổ CK vào giá từng món.
+  // Chỉ có ý nghĩa khi đơn có CK tổng bill (_billDiscount > 0).
+  bool _bakeBillDiscount = false;
+  late final TextEditingController _ovBuyerCtrl;
+  late final TextEditingController _ovTaxCtrl;
+  late final TextEditingController _ovCompanyCtrl;
+  late final TextEditingController _ovAddrCtrl;
 
   @override
   void initState() {
     super.initState();
+    // Phase #44 — Price field hiển thị basePrice (giá 1 phần mặc định):
+    //   - Non-looseSale: basePrice = finalUnitPrice (giá đã là per phần).
+    //   - LooseSale override: basePrice = finalUnitPrice × defaultDeduct / looseQty
+    //     (reverse-derive). VD 125k × 0.5 / 0.25 = 250k (giá 1 phần 0.5kg).
+    //     Thành tiền sẽ = basePrice × looseQty / defaultDeduct = 125k (giữ invariant).
     _ctrls = widget.order.items
-        .map((it) => TextEditingController(text: _fmt.format(it.finalUnitPrice.round())))
+        .map((it) => TextEditingController(
+        text: _fmt.format(_basePriceOf(it).round())))
         .toList();
+    // Phase #45 — thuế suất mặc định LẤY THEO MÓN (vatPercent thật trên order
+    // item), KHÔNG đoán theo tên nữa. Khi tạo đơn UI đã ra đúng (vd 5%) nên
+    // đồng bộ phải khớp. Clamp 0..15 cho khớp cấu hình free VAT.
     _vatPcts = widget.order.items
-        .map((it) => _SyncVatRule.defaultFor(it.productName))
+        .map((it) => it.vatPercent.clamp(0, 15))
         .toList();
+    _vatCtrls = _vatPcts
+        .map((p) => TextEditingController(text: '$p'))
+        .toList();
+
+    // Phase #35 — prefill form override từ đơn gốc. Nếu đơn gốc đã có invoice
+    // info (khách có công ty) → bật toggle ngay để user thấy luôn.
+    _ovBuyerCtrl   = TextEditingController(text: widget.order.customerName ?? '');
+    _ovTaxCtrl     = TextEditingController(text: widget.order.invoiceTaxCode ?? '');
+    _ovCompanyCtrl = TextEditingController(text: widget.order.invoiceCompanyName ?? '');
+    _ovAddrCtrl    = TextEditingController(text: widget.order.invoiceCompanyAddress ?? '');
+    _invoiceOverrideOn = widget.order.hasInvoiceInfo;
   }
 
   @override
   void dispose() {
     for (final c in _ctrls) c.dispose();
+    for (final c in _vatCtrls) c.dispose();
+    _ovBuyerCtrl.dispose();
+    _ovTaxCtrl.dispose();
+    _ovCompanyCtrl.dispose();
+    _ovAddrCtrl.dispose();
     super.dispose();
   }
 
+  // Phase #35 — Build payload override cho BE. null nghĩa là không override
+  // (BE giữ hành vi cũ: populate từ customer nếu source trống).
+  Map<String, dynamic>? _buildInvoiceOverride() {
+    if (!_invoiceOverrideOn) return null;
+    return {
+      'enabled': true,
+      'buyerName':       _ovBuyerCtrl.text.trim(),
+      'taxCode':         _ovTaxCtrl.text.trim(),
+      'companyName':     _ovCompanyCtrl.text.trim(),
+      'companyAddress':  _ovAddrCtrl.text.trim(),
+    };
+  }
+
+  // Phase #35 — snapshot info HĐ sẽ hiển thị trên popup xác nhận.
+  // Priority: override on → dùng text của user; override off → dùng từ đơn gốc.
+  Map<String, String> _effectiveInvoiceInfo() {
+    if (_invoiceOverrideOn) {
+      return {
+        'buyerName':       _ovBuyerCtrl.text.trim(),
+        'taxCode':         _ovTaxCtrl.text.trim(),
+        'companyName':     _ovCompanyCtrl.text.trim(),
+        'companyAddress':  _ovAddrCtrl.text.trim(),
+      };
+    }
+    return {
+      'buyerName':       widget.order.customerName ?? '',
+      'taxCode':         widget.order.invoiceTaxCode ?? '',
+      'companyName':     widget.order.invoiceCompanyName ?? '',
+      'companyAddress':  widget.order.invoiceCompanyAddress ?? '',
+    };
+  }
+
+  // Phase #24 — helper check item còn active không
+  bool _isRemoved(int i) => _removedIndices.contains(i);
+  bool _isActive(int i) => !_isRemoved(i);
+  List<int> get _activeIndices => [
+    for (int i = 0; i < widget.order.items.length; i++)
+      if (_isActive(i)) i
+  ];
+  bool get _hasActiveCombo =>
+      _activeIndices.any((i) => widget.order.items[i].isCombo == true);
+
   double _priceAt(int i) {
     final raw = _ctrls[i].text.replaceAll('.', '').replaceAll(',', '').trim();
-    return double.tryParse(raw) ?? widget.order.items[i].finalUnitPrice;
+    return double.tryParse(raw) ?? _basePriceOf(widget.order.items[i]);
   }
 
   double _qtyAt(int i) {
@@ -3256,49 +3571,399 @@ class _SyncInvoiceSheetState extends State<_SyncInvoiceSheet> {
     return it.quantity.toDouble();
   }
 
+  /// Phase #44 — defaultDeductPerUnit của NL chính (vd 0.5 kg mặc định 1 phần).
+  /// Tìm trong selectedIngredients: NL non-addon đầu tiên có defaultDeductPerUnit > 0.
+  double? _defaultDeductOf(PosOrderItemModel it) {
+    for (final variant in it.selectedIngredients) {
+      final ings = variant['selectedIngredients'] as List<dynamic>? ?? [];
+      for (final ing in ings) {
+        final m = ing as Map<String, dynamic>;
+        final addonPrice = (m['addonPrice'] as num?)?.toDouble() ?? 0;
+        if (addonPrice > 0) continue;
+        final dd = (m['defaultDeductPerUnit'] as num?)?.toDouble() ?? 0;
+        if (dd > 0) return dd;
+      }
+    }
+    return null;
+  }
+
+  /// Phase #44 — "Đơn giá" hiển thị trong sheet sync HĐ:
+  ///   - LooseSale override: basePrice = finalUnitPrice × deduct / looseQty
+  ///     (reverse-derive từ dữ liệu đã lưu). Giữ invariant Thành tiền = finalUnitPrice.
+  ///   - Khác: finalUnitPrice (giá đã là per phần).
+  double _basePriceOf(PosOrderItemModel it) {
+    if (!it.looseSale || it.looseQuantity == null || it.looseQuantity! <= 0) {
+      return it.finalUnitPrice;
+    }
+    final dd = _defaultDeductOf(it);
+    if (dd == null || dd <= 0) return it.finalUnitPrice;
+    return it.finalUnitPrice * dd / it.looseQuantity!;
+  }
+
+  /// Phase #44 — Thành tiền của 1 dòng trên sheet.
+  ///   - LooseSale override: price × looseQty / defaultDeduct + addon
+  ///     (= finalUnitPrice × quantity sau rewrite ở BE). Vd 250k × 0.25 / 0.5 = 125k.
+  ///   - Khác: price × qty + addon (như cũ).
+  double _lineGrossAt(int i) {
+    final it = widget.order.items[i];
+    double gross;
+    if (it.looseSale && it.looseQuantity != null && it.looseQuantity! > 0) {
+      final dd = _defaultDeductOf(it) ?? 1;
+      gross = _priceAt(i) * it.looseQuantity! / dd;
+    } else {
+      gross = _priceAt(i) * _qtyAt(i);
+    }
+    return gross + it.addonAmount;
+  }
+
+  /// Phase #44 — quy đổi "Đơn giá" (basePrice) user nhập về finalUnitPrice thực
+  /// để gửi BE. BE lưu nguyên số này vào copy.finalUnitPrice. Vd basePrice 250k
+  /// + looseQty 0.25 + deduct 0.5 → finalUnitPrice 125k.
+  double _finalUnitPriceForBE(int i) {
+    final it = widget.order.items[i];
+    if (!it.looseSale || it.looseQuantity == null || it.looseQuantity! <= 0) {
+      return _priceAt(i);
+    }
+    final dd = _defaultDeductOf(it) ?? 1;
+    return _priceAt(i) * it.looseQuantity! / dd;
+  }
+
+  /// Phase #42 — Detect món theo định lượng cho sheet sync HĐ.
+  /// 3 case tương ứng ViettelEInvoiceService.resolveLineUnitAndQty:
+  ///   1) Override xé lẻ (unitWeights populated) → "Kg, sum(unitWeights)"
+  ///   2) NL có looseUnit nhưng không override → "Túi (main unit), poi.quantity"
+  ///   3) NL không có looseUnit → null (sheet fallback "SL ${quantity}")
+  ({double quantity, String unit})? _detectWeightBased(PosOrderItemModel it) {
+    bool isWeightUnit(String u) {
+      final s = u.trim().toLowerCase();
+      return s == 'kg' || s == 'gr' || s == 'g' || s == 'lít' || s == 'lit' || s == 'ml';
+    }
+
+    // Flow A — cờ cứng looseSale (pos_loose_sale_sheet)
+    if (it.looseSale && it.looseQuantity != null && it.looseQuantity! > 0) {
+      final u = (it.looseUnit ?? '').trim();
+      return (quantity: it.looseQuantity!, unit: u.isEmpty ? 'Kg' : u);
+    }
+    if (it.isCombo) return null;
+
+    // Tìm NL chính duy nhất (non-addon)
+    Map<String, dynamic>? mainIng;
+    int count = 0;
+    for (final variant in it.selectedIngredients) {
+      final ings = variant['selectedIngredients'] as List<dynamic>? ?? [];
+      for (final ing in ings) {
+        final m = ing as Map<String, dynamic>;
+        final addonPrice = (m['addonPrice'] as num?)?.toDouble() ?? 0;
+        if (addonPrice > 0) continue;
+        mainIng = m;
+        count++;
+        if (count > 1) return null;
+      }
+    }
+    if (count != 1 || mainIng == null) return null;
+
+    final weights = mainIng['unitWeights'] as List<dynamic>?;
+    final hasWeights = weights != null && weights.isNotEmpty;
+    final looseU = (mainIng['ingredientLooseUnit'] as String?)?.trim();
+    final mainU  = (mainIng['ingredientUnit'] as String?)?.trim();
+
+    if (hasWeights) {
+      // Case 1: override xé lẻ → Kg mode
+      final totalWeight = weights.fold<double>(
+          0, (s, w) => s + (w as num).toDouble());
+      String unit;
+      if (looseU != null && looseU.isNotEmpty && isWeightUnit(looseU)) {
+        unit = looseU;
+      } else if (mainU != null && mainU.isNotEmpty && isWeightUnit(mainU)) {
+        unit = mainU;
+      } else {
+        unit = 'Kg';
+      }
+      return (quantity: totalWeight, unit: unit);
+    } else if (looseU != null && looseU.isNotEmpty
+        && mainU != null && mainU.isNotEmpty) {
+      // Case 2: NL bán lẻ nhưng không override → main unit (Túi), poi.quantity
+      return (quantity: it.quantity.toDouble(), unit: mainU);
+    }
+    return null;   // Case 3: fallback "SL N"
+  }
+
+  /// Phase #38 — Format số lượng: 0.5 → "0.5", 1.0 → "1", 0.250 → "0.25".
+  String _fmtQty(double v) {
+    if (v == v.roundToDouble()) return v.toInt().toString();
+    return v.toStringAsFixed(3).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
+  }
+
+  // Phase #24 — total/vat chỉ tính item còn active
   double get _total {
     double t = 0;
-    for (int i = 0; i < widget.order.items.length; i++) {
-      t += _priceAt(i) * _qtyAt(i);
-      t += widget.order.items[i].addonAmount;
+    for (final i in _activeIndices) {
+      // Phase #44 — dùng _lineGrossAt để công thức đúng cho looseSale override.
+      t += _lineGrossAt(i);
     }
     return t;
   }
 
+  // 2026-12-30 (Phase #6) — Giảm giá tổng bill = tổng hàng − số khách đã trả.
+  // Lấy từ đơn gốc (đã làm tròn lúc tạo đơn) để tổng trên sheet KHỚP với chi
+  // tiết đơn + hóa đơn. App order không áp (hóa đơn app dùng giá gross).
+  double get _billDiscount {
+    if (widget.order.isAppOrder) return 0;
+    final d = widget.order.totalAmount - widget.order.finalAmount;
+    return d > 0 ? d : 0;
+  }
+
+  // Phase #14 — "Bỏ giảm giá": khi bật toggle, giảm giá tổng bill bị bỏ (=0),
+  // tổng = tổng giá các món (user tự set lại giá). Khi tắt: giữ giảm giá gốc.
+  double get _effectiveBillDiscount => _bakeBillDiscount ? 0 : _billDiscount;
+
+  // Tổng hiển thị = tổng hàng (sau khi bỏ món) − giảm giá tổng bill (nếu còn áp).
+  double get _displayTotal {
+    final t = _total - _effectiveBillDiscount;
+    return t > 0 ? t : 0;
+  }
+
   double get _totalVat {
     double v = 0;
-    for (int i = 0; i < widget.order.items.length; i++) {
-      final gross = _priceAt(i) * _qtyAt(i) + widget.order.items[i].addonAmount;
+    for (final i in _activeIndices) {
+      final gross = _lineGrossAt(i);   // Phase #44
       final p = _vatPcts[i];
       if (p > 0) v += gross * p / (100 + p);
     }
     return v;
   }
 
+  // Phase #24 — chỉ gửi overrides của item còn active.
+  // Phase #44 — gửi finalUnitPrice (đã quy đổi từ basePrice user nhập + looseQty
+  //             + defaultDeduct) để BE lưu nguyên vào copy.finalUnitPrice.
   List<Map<String, dynamic>> _buildOverrides() => [
-    for (int i = 0; i < widget.order.items.length; i++)
+    for (final i in _activeIndices)
       {
         'itemId': widget.order.items[i].id,
-        'unitPrice': _priceAt(i),
+        'unitPrice': _finalUnitPriceForBE(i),
         'vatPercent': _vatPcts[i],
       },
   ];
 
-  Future<void> _confirm() async {
+  // Phase #24 — ids item đã bỏ, gửi BE để skip
+  List<int> _buildRemovedIds() => [
+    for (int i = 0; i < widget.order.items.length; i++)
+      if (_isRemoved(i)) widget.order.items[i].id,
+  ];
+
+  // Phase #24 — xóa 1 món (có confirm)
+  Future<void> _removeItem(int i) async {
+    final it = widget.order.items[i];
     final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(children: const [
+            Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 22),
+            SizedBox(width: 8),
+            Text('Bỏ món khỏi giỏ'),
+          ]),
+          content: Text(
+            'Bạn có chắc muốn bỏ "${it.productName}" khỏi hóa đơn đồng bộ?\n'
+                'Đơn gốc không bị ảnh hưởng, chỉ đơn copy không chứa món này.',
+            style: TextStyle(
+              color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155),
+              fontSize: 13,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              child: const Text('Bỏ'),
+            ),
+          ],
+        );
+      },
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _removedIndices.add(i));
+  }
+
+  Future<void> _confirm() async {
+    // Phase #24 — chặn nếu đã bỏ hết món
+    final activeCount = _activeIndices.length;
+    if (activeCount == 0) return;
+
+    // Phase #11 — Dialog Stateful với toggle Gộp/Tách khi đơn có combo active.
+    // Phase #35 — Pass invoice info effective (override hoặc từ đơn gốc) để
+    //            popup xác nhận hiển thị thông tin xuất HĐ.
+    final hasCombo = _hasActiveCombo;
+    final invInfo = _effectiveInvoiceInfo();
+    final result = await showDialog<_SyncConfirmResult>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => _SyncConfirmDialog(
         orderCode: widget.order.orderCode,
-        itemCount: widget.order.items.length,
-        total: _total,
+        itemCount: activeCount,
+        total: _displayTotal,   // 2026-12-30 (Phase #6) — tổng sau giảm giá
         totalVat: _totalVat,
         fmt: _fmt,
+        hasCombo: hasCombo,
+        initialMode: hasCombo ? _bulkComboMode : null,
+        // Phase #35
+        invoiceBuyerName:      invInfo['buyerName'] ?? '',
+        invoiceTaxCode:        invInfo['taxCode'] ?? '',
+        invoiceCompanyName:    invInfo['companyName'] ?? '',
+        invoiceCompanyAddress: invInfo['companyAddress'] ?? '',
+        isOverride: _invoiceOverrideOn,
       ),
     );
-    if (ok != true) return;            // Hủy → giữ nguyên sheet chi tiết
+    if (result == null || !result.confirmed) return;
     if (!mounted) return;
-    Navigator.of(context).pop(_buildOverrides());
+    Navigator.of(context).pop(<String, dynamic>{
+      'items': _buildOverrides(),
+      'comboSplitMode': hasCombo ? (result.comboSplitMode ?? _bulkComboMode) : null,
+      'removedItemIds': _buildRemovedIds(),  // Phase #24
+      'invoiceOverride': _buildInvoiceOverride(),  // Phase #35 — null nếu toggle off
+      // Phase #14 — chỉ gửi true khi đơn có CK tổng bill và user chọn giảm vào món.
+      'bakeBillDiscount': _billDiscount > 0 && _bakeBillDiscount,
+    });
+  }
+
+  /// Phase #35 — Section form override thông tin xuất HĐ.
+  /// Toggle off (mặc định khi đơn không có khách công ty) → BE giữ hành vi cũ.
+  /// Toggle on + nhập đủ thông tin → bản copy xuất HĐ GTGT theo override.
+  /// Toggle on + để trống → bản copy xuất HĐ khách lẻ (clear invoice info).
+  Widget _buildInvoiceOverrideSection({
+    required bool isDark,
+    required Color txt,
+    required Color txtSec,
+    required Color border,
+    required Color field,
+  }) {
+    final hasSourceInfo = widget.order.hasInvoiceInfo;
+    final accent = const Color(0xFF6366F1);
+
+    Widget inputField(String label, TextEditingController ctrl, {
+      TextInputType? keyboard,
+      int maxLines = 1,
+    }) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label,
+            style: TextStyle(color: txtSec, fontSize: 11, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 4),
+        TextField(
+          controller: ctrl,
+          keyboardType: keyboard ?? TextInputType.text,
+          maxLines: maxLines,
+          onChanged: (_) => setState(() {}),
+          style: TextStyle(color: txt, fontSize: 13, fontWeight: FontWeight.w500),
+          decoration: InputDecoration(
+            isDense: true,
+            filled: true,
+            fillColor: field,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: BorderSide(color: border),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: BorderSide(color: border),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: BorderSide(color: accent, width: 1.5),
+            ),
+          ),
+        ),
+      ]);
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: _invoiceOverrideOn
+            ? accent.withOpacity(0.06)
+            : field,
+        border: Border.all(
+            color: _invoiceOverrideOn ? accent.withOpacity(0.4) : border),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.receipt_long_rounded, size: 16,
+              color: _invoiceOverrideOn ? accent : txtSec),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text('Thông tin xuất hóa đơn',
+                style: TextStyle(
+                    color: txt, fontSize: 13, fontWeight: FontWeight.w700)),
+          ),
+          Transform.scale(
+            scale: 0.85,
+            child: Switch.adaptive(
+              value: _invoiceOverrideOn,
+              activeColor: accent,
+              onChanged: (v) => setState(() => _invoiceOverrideOn = v),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 2),
+        Text(
+          _invoiceOverrideOn
+              ? (_ovTaxCtrl.text.trim().isEmpty
+              ? 'Để trống MST → xuất HĐ khách lẻ.'
+              : 'Xuất HĐ GTGT cho công ty theo thông tin dưới đây.')
+              : (hasSourceInfo
+              ? 'Đơn gốc có thông tin khách công ty — sẽ xuất HĐ GTGT. '
+              'Bật toggle để override.'
+              : 'Đơn gốc không có thông tin công ty — sẽ xuất HĐ khách lẻ. '
+              'Bật toggle để override.'),
+          style: TextStyle(color: txtSec, fontSize: 11, height: 1.35),
+        ),
+        if (_invoiceOverrideOn) ...[
+          const SizedBox(height: 10),
+          inputField('Tên người mua hàng', _ovBuyerCtrl),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(flex: 2, child: inputField('Mã số thuế', _ovTaxCtrl,
+                keyboard: TextInputType.number)),
+            const SizedBox(width: 8),
+            Expanded(flex: 3, child: inputField('Tên công ty', _ovCompanyCtrl)),
+          ]),
+          const SizedBox(height: 8),
+          inputField('Địa chỉ công ty', _ovAddrCtrl, maxLines: 2),
+        ],
+      ]),
+    );
+  }
+
+  /// Phase 6.2 — chip chọn mode Gộp/Tách/Giữ nguyên trong sync sheet.
+  Widget _comboModeChip({
+    required String label,
+    required bool sel,
+    required VoidCallback onTap,
+    required Color border, required Color field, required Color txt, required Color txtSec,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: sel ? const Color(0xFF10B981) : field,
+          border: Border.all(color: sel ? const Color(0xFF10B981) : border),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        alignment: Alignment.center,
+        child: Text(label, style: TextStyle(
+            color: sel ? Colors.white : txt,
+            fontSize: 12, fontWeight: FontWeight.w700)),
+      ),
+    );
   }
 
   @override
@@ -3317,7 +3982,10 @@ class _SyncInvoiceSheetState extends State<_SyncInvoiceSheet> {
           color: bg,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
         ),
-        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.92),
+        // Phase #35 — tăng maxHeight 0.92 → 0.95 để có chỗ cho form override
+        // thông tin xuất hóa đơn (user yêu cầu sheet cao hơn ~40% không gian
+        // hiện tại; bị giới hạn bởi màn hình nên cap ở 95%).
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.95),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -3339,16 +4007,128 @@ class _SyncInvoiceSheetState extends State<_SyncInvoiceSheet> {
               ]),
             ),
             const SizedBox(height: 4),
+            // Phase #24 — Combo section chỉ hiện khi có combo CÒN ACTIVE
+            // (bỏ "Giữ nguyên", chỉ còn Gộp/Tách, default SPLIT)
+            if (_hasActiveCombo) Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: field,
+                  border: Border.all(color: border),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Icon(Icons.call_split_rounded, size: 14, color: txtSec),
+                    const SizedBox(width: 6),
+                    Text('Combo trên hóa đơn',
+                        style: TextStyle(color: txt, fontSize: 12, fontWeight: FontWeight.w700)),
+                  ]),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    Expanded(child: _comboModeChip(
+                      label: 'Gộp',
+                      sel: _bulkComboMode == 'MERGED',
+                      onTap: () => setState(() => _bulkComboMode = 'MERGED'),
+                      border: border, field: field, txt: txt, txtSec: txtSec,
+                    )),
+                    const SizedBox(width: 6),
+                    Expanded(child: _comboModeChip(
+                      label: 'Tách',
+                      sel: _bulkComboMode == 'SPLIT',
+                      onTap: () => setState(() => _bulkComboMode = 'SPLIT'),
+                      border: border, field: field, txt: txt, txtSec: txtSec,
+                    )),
+                  ]),
+                  const SizedBox(height: 6),
+                  Text(
+                    _bulkComboMode == 'MERGED'
+                        ? 'Gộp tất cả combo thành 1 dòng, tên kèm "(NL...)"'
+                        : 'Tách mỗi NL của combo thành 1 dòng HĐ riêng',
+                    style: TextStyle(color: txtSec, fontSize: 11, height: 1.3),
+                  ),
+                ]),
+              ),
+            ),
+            // Phase #35 — Section override thông tin xuất HĐ
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: _buildInvoiceOverrideSection(
+                isDark: isDark,
+                txt: txt,
+                txtSec: txtSec,
+                border: border,
+                field: field,
+              ),
+            ),
+            // Phase #14 — Toggle: bỏ dòng "Chiết khấu hóa đơn", phân bổ CK vào
+            // giá từng món. Chỉ hiện khi đơn có CK tổng bill.
+            if (_billDiscount > 0)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
+                  decoration: BoxDecoration(
+                    color: field,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: border),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.receipt_long_rounded, size: 18, color: txtSec),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('Bỏ giảm giá — tự set giá món',
+                              style: TextStyle(
+                                  color: txt, fontSize: 13,
+                                  fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 2),
+                          Text(
+                            _bakeBillDiscount
+                                ? 'Đã bỏ giảm giá ${_fmt.format(_billDiscount.round())}đ. '
+                                'Tự chỉnh giá từng món; HĐ không có dòng chiết khấu, '
+                                'tổng = tổng giá các món.'
+                                : 'Đơn gốc có giảm giá ${_fmt.format(_billDiscount.round())}đ. '
+                                'Bật để bỏ giảm giá và tự đặt lại giá từng món.',
+                            style: TextStyle(
+                                color: txtSec, fontSize: 11, height: 1.3),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: _bakeBillDiscount,
+                      activeColor: const Color(0xFF10B981),
+                      onChanged: (v) => setState(() => _bakeBillDiscount = v),
+                    ),
+                  ]),
+                ),
+              ),
             Flexible(
               child: ListView.separated(
                 shrinkWrap: true,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 itemCount: widget.order.items.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                separatorBuilder: (_, idx) {
+                  // Phase #24 — ẩn separator nếu item trước/sau đã bị xóa
+                  if (_isRemoved(idx) || _isRemoved(idx + 1)) {
+                    return const SizedBox.shrink();
+                  }
+                  return const SizedBox(height: 10);
+                },
                 itemBuilder: (_, i) {
+                  // Phase #24 — ẩn item đã xóa
+                  if (_isRemoved(i)) return const SizedBox.shrink();
                   final it = widget.order.items[i];
-                  final qtyLabel = it.looseSale && it.looseQuantity != null
-                      ? '${_fmt.format(it.looseQuantity!)} ${it.looseUnit ?? ''}'.trim()
+                  // Phase #38 — hiển thị "0.2 Kg" cho món bán theo định lượng
+                  //            (cả flow looseSale lẫn chỉnh định lượng unitWeights).
+                  final weight = _detectWeightBased(it);
+                  final qtyLabel = weight != null
+                      ? '${_fmtQty(weight.quantity)} ${weight.unit}'
                       : 'SL ${it.quantity}';
                   return Container(
                     padding: const EdgeInsets.all(10),
@@ -3359,8 +4139,22 @@ class _SyncInvoiceSheetState extends State<_SyncInvoiceSheet> {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Row(children: [
                         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(it.productName, maxLines: 2, overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: txt, fontSize: 14, fontWeight: FontWeight.w600)),
+                          Row(children: [
+                            Expanded(
+                              child: Text(it.productName, maxLines: 2, overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: txt, fontSize: 14, fontWeight: FontWeight.w600)),
+                            ),
+                            // Phase #24 — nút xóa món khỏi giỏ
+                            InkWell(
+                              onTap: () => _removeItem(i),
+                              borderRadius: BorderRadius.circular(16),
+                              child: Container(
+                                padding: const EdgeInsets.all(4),
+                                child: Icon(Icons.delete_outline_rounded,
+                                    size: 18, color: Colors.red.shade400),
+                              ),
+                            ),
+                          ]),
                           const SizedBox(height: 2),
                           Text(qtyLabel, style: TextStyle(color: txtSec, fontSize: 12)),
                         ])),
@@ -3398,7 +4192,8 @@ class _SyncInvoiceSheetState extends State<_SyncInvoiceSheet> {
                           child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
                             Text('Thành tiền', style: TextStyle(color: txtSec, fontSize: 11)),
                             const SizedBox(height: 2),
-                            Text('${_fmt.format((_priceAt(i) * _qtyAt(i) + it.addonAmount).round())} đ',
+                            // Phase #44 — dùng _lineGrossAt (đúng cho looseSale override)
+                            Text('${_fmt.format(_lineGrossAt(i).round())} đ',
                                 textAlign: TextAlign.right,
                                 style: TextStyle(color: txt, fontSize: 14, fontWeight: FontWeight.w700)),
                           ]),
@@ -3408,32 +4203,77 @@ class _SyncInvoiceSheetState extends State<_SyncInvoiceSheet> {
                       Row(children: [
                         Text('Thuế suất', style: TextStyle(color: txtSec, fontSize: 12)),
                         const Spacer(),
-                        ..._vatOptions.map((p) {
-                          final sel = _vatPcts[i] == p;
-                          return Padding(
-                            padding: const EdgeInsets.only(left: 6),
-                            child: GestureDetector(
-                              onTap: () => setState(() => _vatPcts[i] = p),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: sel ? const Color(0xFF10B981) : field,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: sel ? const Color(0xFF10B981) : border),
-                                ),
-                                child: Text('$p%', style: TextStyle(
-                                    color: sel ? Colors.white : txt,
-                                    fontSize: 12, fontWeight: FontWeight.w600)),
+                        // Phase #45 — nhập thuế tự do 0..15%, mặc định đã lấy theo
+                        // món (vatPercent). Gõ số sẽ clamp về [0,15].
+                        SizedBox(
+                          width: 92,
+                          child: TextField(
+                            controller: _vatCtrls[i],
+                            keyboardType: TextInputType.number,
+                            textAlign: TextAlign.center,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                              LengthLimitingTextInputFormatter(2),
+                            ],
+                            style: TextStyle(
+                                color: txt, fontSize: 13, fontWeight: FontWeight.w700),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              suffixText: '%',
+                              suffixStyle: TextStyle(color: txtSec, fontSize: 13),
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 8),
+                              filled: true,
+                              fillColor: field,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: BorderSide(color: border),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: BorderSide(color: border),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: const BorderSide(
+                                    color: Color(0xFF10B981), width: 1.4),
                               ),
                             ),
-                          );
-                        }),
+                            onChanged: (v) {
+                              var n = int.tryParse(v.trim()) ?? 0;
+                              if (n > 15) {
+                                n = 15;
+                                _vatCtrls[i].value = const TextEditingValue(
+                                  text: '15',
+                                  selection: TextSelection.collapsed(offset: 2),
+                                );
+                              }
+                              setState(() => _vatPcts[i] = n);
+                            },
+                          ),
+                        ),
                       ]),
                     ]),
                   );
                 },
               ),
             ),
+            // Phase #24 — empty state khi xóa hết món
+            if (_activeIndices.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(children: [
+                  Icon(Icons.remove_shopping_cart_outlined,
+                      size: 40, color: Colors.red.shade300),
+                  const SizedBox(height: 8),
+                  Text('Đã bỏ hết món khỏi giỏ',
+                      style: TextStyle(color: txt, fontSize: 14, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  Text('Đóng sheet hoặc giữ lại ít nhất 1 món để đồng bộ.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: txtSec, fontSize: 12)),
+                ]),
+              ),
             Container(
               padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + MediaQuery.of(context).padding.bottom),
               decoration: BoxDecoration(
@@ -3443,21 +4283,33 @@ class _SyncInvoiceSheetState extends State<_SyncInvoiceSheet> {
                 Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                   Text('Thuế VAT: ${_fmt.format(_totalVat.round())} đ',
                       style: TextStyle(color: txtSec, fontSize: 12)),
+                  // 2026-12-30 (Phase #6) — hiển thị GIẢM GIÁ (tổng bill) để tổng
+                  // khớp số khách đã trả, không còn lấy nguyên 888.000.
+                  if (_effectiveBillDiscount > 0) ...[
+                    const SizedBox(height: 2),
+                    Text('Giảm giá: -${_fmt.format(_effectiveBillDiscount.round())} đ',
+                        style: const TextStyle(color: Color(0xFFEF4444), fontSize: 12)),
+                  ],
                   const SizedBox(height: 2),
                   Text('Tổng tiền', style: TextStyle(color: txtSec, fontSize: 12)),
                   const SizedBox(height: 2),
-                  Text('${_fmt.format(_total.round())} đ', style: TextStyle(
+                  Text('${_fmt.format(_displayTotal.round())} đ', style: TextStyle(
                       color: txt, fontSize: 18, fontWeight: FontWeight.w800)),
                 ]),
                 const SizedBox(width: 12),
                 Expanded(
                   child: ElevatedButton.icon(
-                    onPressed: _confirm,
+                    // Phase #24 — disable khi đã xóa hết món
+                    onPressed: _activeIndices.isEmpty ? null : _confirm,
                     icon: const Icon(Icons.sync, size: 18),
                     label: const Text('Xác nhận đồng bộ'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF10B981),
                       foregroundColor: Colors.white,
+                      disabledBackgroundColor: isDark
+                          ? const Color(0xFF334155)
+                          : const Color(0xFFCBD5E1),
+                      disabledForegroundColor: Colors.white70,
                       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
@@ -3472,16 +4324,34 @@ class _SyncInvoiceSheetState extends State<_SyncInvoiceSheet> {
   }
 }
 
+/// Phase #11 — Kết quả dialog Xác nhận đồng bộ.
+class _SyncConfirmResult {
+  final bool confirmed;
+  final String? comboSplitMode; // "MERGED" | "SPLIT" | null (không có combo)
+  _SyncConfirmResult(this.confirmed, this.comboSplitMode);
+}
+
 /// Modal xác nhận trước khi thực sự gọi API đồng bộ.
-///   • "Đồng bộ ngay" → pop(true)  → sheet chi tiết đóng, gọi API.
-///   • "Hủy"          → pop(false) → chỉ đóng modal này, sheet chi tiết
+///   • "Đồng bộ ngay" → pop(_SyncConfirmResult(true, mode))  → sheet đóng, gọi API.
+///   • "Hủy"          → pop(null) → chỉ đóng modal này, sheet chi tiết
 ///                      vẫn mở nguyên trạng để user sửa tiếp.
-class _SyncConfirmDialog extends StatelessWidget {
+/// Phase #11 — Stateful để toggle combo Gộp/Tách khi đơn có món combo.
+///   Default = SPLIT theo yêu cầu user. Bấm lại chip → đổi sang MERGED, lại SPLIT.
+class _SyncConfirmDialog extends StatefulWidget {
   final String orderCode;
   final int itemCount;
   final double total;
   final double totalVat;
   final NumberFormat fmt;
+  final bool hasCombo;
+  final String? initialMode;
+
+  // Phase #35 — snapshot info HĐ (đã resolve priority override > source).
+  final String invoiceBuyerName;
+  final String invoiceTaxCode;
+  final String invoiceCompanyName;
+  final String invoiceCompanyAddress;
+  final bool   isOverride;
 
   const _SyncConfirmDialog({
     required this.orderCode,
@@ -3489,7 +4359,114 @@ class _SyncConfirmDialog extends StatelessWidget {
     required this.total,
     required this.totalVat,
     required this.fmt,
+    required this.hasCombo,
+    this.initialMode,
+    // Phase #35
+    required this.invoiceBuyerName,
+    required this.invoiceTaxCode,
+    required this.invoiceCompanyName,
+    required this.invoiceCompanyAddress,
+    required this.isOverride,
   });
+
+  @override
+  State<_SyncConfirmDialog> createState() => _SyncConfirmDialogState();
+}
+
+class _SyncConfirmDialogState extends State<_SyncConfirmDialog> {
+  late String _mode;
+
+  @override
+  void initState() {
+    super.initState();
+    // Default theo yêu cầu: SPLIT (user tự đổi sang MERGED nếu cần)
+    _mode = (widget.initialMode == 'MERGED') ? 'MERGED' : 'SPLIT';
+  }
+
+  // Phase #35 — Block "Thông tin xuất HĐ" trong popup xác nhận đồng bộ.
+  //   Nếu invoice.taxCode có giá trị → hiển thị card B2B (badge "HĐ GTGT").
+  //   Nếu không có → hiển thị "Bán cho người tiêu dùng" (badge "Khách lẻ").
+  //   Nếu isOverride=true → thêm badge nhỏ "Override" cạnh badge chính.
+  Widget _buildInvoiceInfoBlock(BuildContext context, bool isDark,
+      Color txt, Color txtSec, Color border) {
+    final taxCode = widget.invoiceTaxCode.trim();
+    final isB2B   = taxCode.isNotEmpty;
+    final accent  = isB2B ? const Color(0xFF6366F1) : const Color(0xFF64748B);
+
+    Widget kv(String label, String value) {
+      if (value.trim().isEmpty) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+            width: 92,
+            child: Text(label, style: TextStyle(color: txtSec, fontSize: 11.5)),
+          ),
+          Expanded(
+            child: Text(value, style: TextStyle(
+                color: txt, fontSize: 12.5, fontWeight: FontWeight.w600,
+                height: 1.3)),
+          ),
+        ]),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: accent.withOpacity(0.06),
+        border: Border.all(color: accent.withOpacity(0.35)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(isB2B ? Icons.business_rounded : Icons.person_rounded,
+              size: 16, color: accent),
+          const SizedBox(width: 6),
+          Text('Thông tin xuất HĐ',
+              style: TextStyle(color: txt, fontSize: 12.5, fontWeight: FontWeight.w700)),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: accent,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(isB2B ? 'HĐ GTGT' : 'Khách lẻ',
+                style: const TextStyle(
+                    color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
+          ),
+          if (widget.isOverride) ...[
+            const SizedBox(width: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.orange,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Text('Override',
+                  style: TextStyle(
+                      color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ]),
+        if (!isB2B)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'Bán cho người tiêu dùng',
+              style: TextStyle(color: txt, fontSize: 12.5, fontStyle: FontStyle.italic),
+            ),
+          )
+        else ...[
+          kv('Người mua',  widget.invoiceBuyerName),
+          kv('MST',        taxCode),
+          kv('Tên công ty', widget.invoiceCompanyName),
+          kv('Địa chỉ',    widget.invoiceCompanyAddress),
+        ],
+      ]),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -3513,6 +4490,8 @@ class _SyncConfirmDialog extends StatelessWidget {
         ],
       ),
     );
+
+    final isMerged = _mode == 'MERGED';
 
     return AlertDialog(
       backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
@@ -3551,19 +4530,89 @@ class _SyncConfirmDialog extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
             ),
             child: Column(children: [
-              row('Mã đơn', orderCode),
-              row('Số dòng hàng', '$itemCount'),
-              row('Thuế VAT', '${fmt.format(totalVat.round())} đ'),
+              row('Mã đơn', widget.orderCode),
+              row('Số dòng hàng', '${widget.itemCount}'),
+              row('Thuế VAT', '${widget.fmt.format(widget.totalVat.round())} đ'),
               Divider(color: border, height: 14),
-              row('Tổng tiền', '${fmt.format(total.round())} đ', strong: true),
+              row('Tổng tiền', '${widget.fmt.format(widget.total.round())} đ', strong: true),
             ]),
           ),
+          // Phase #35 — Khối thông tin xuất HĐ (nếu có công ty → B2B, nếu
+          // không → "Bán cho người tiêu dùng"). Đọc info đã resolve ở sheet
+          // (override hoặc từ source).
+          const SizedBox(height: 10),
+          _buildInvoiceInfoBlock(context, isDark, txt, txtSec, border),
+          // Phase #11 — Toggle Gộp/Tách chỉ hiện khi đơn có món combo.
+          if (widget.hasCombo) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isMerged
+                    ? const Color(0xFF6366F1).withOpacity(0.08)
+                    : const Color(0xFFFF8A00).withOpacity(0.08),
+                border: Border.all(
+                    color: isMerged
+                        ? const Color(0xFF6366F1).withOpacity(0.35)
+                        : const Color(0xFFFF8A00).withOpacity(0.35)),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Icon(
+                      isMerged ? Icons.view_stream_rounded : Icons.view_module_rounded,
+                      size: 18,
+                      color: isMerged
+                          ? const Color(0xFF6366F1)
+                          : const Color(0xFFFF8A00)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                        isMerged ? 'Combo: GỘP 1 dòng' : 'Combo: TÁCH thành nhiều dòng',
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: isMerged
+                                ? const Color(0xFF6366F1)
+                                : const Color(0xFFFF8A00))),
+                  ),
+                  // Toggle button — bấm để đổi mode.
+                  InkWell(
+                    onTap: () => setState(() => _mode = isMerged ? 'SPLIT' : 'MERGED'),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                        border: Border.all(color: border),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.swap_horiz_rounded, size: 14, color: txtSec),
+                        const SizedBox(width: 4),
+                        Text(isMerged ? 'Đổi sang Tách' : 'Đổi sang Gộp',
+                            style: TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w600, color: txt)),
+                      ]),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 6),
+                Text(
+                  isMerged
+                      ? 'Mỗi món combo gộp thành 1 dòng trên hóa đơn theo tên combo.'
+                      : 'Mỗi món combo tách thành nhiều dòng theo từng nguyên liệu.',
+                  style: TextStyle(fontSize: 11.5, color: txtSec, height: 1.4),
+                ),
+              ]),
+            ),
+          ],
         ],
       ),
       actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context, false),
+          onPressed: () => Navigator.pop(context, null),
           style: TextButton.styleFrom(
             foregroundColor: txtSec,
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
@@ -3571,7 +4620,9 @@ class _SyncConfirmDialog extends StatelessWidget {
           child: const Text('Hủy', style: TextStyle(fontWeight: FontWeight.w600)),
         ),
         ElevatedButton.icon(
-          onPressed: () => Navigator.pop(context, true),
+          onPressed: () => Navigator.pop(
+              context,
+              _SyncConfirmResult(true, widget.hasCombo ? _mode : null)),
           icon: const Icon(Icons.check_rounded, size: 18),
           label: const Text('Đồng bộ ngay'),
           style: ElevatedButton.styleFrom(
@@ -3602,60 +4653,5 @@ class _ThousandsFormatter extends TextInputFormatter {
       text: formatted,
       selection: TextSelection.collapsed(offset: formatted.length),
     );
-  }
-}
-
-class _SyncVatRule {
-  static const int standard = 8;
-  static const int drink = 10;
-
-  static const List<String> drinkKeywords = [
-    'coca', 'coke', 'pepsi', 'sprite', 'fanta', '7up', '7 up', 'mirinda',
-    'sting', 'red bull', 'redbull', 'bia', 'beer', 'soda', 'tonic', 'revive',
-    'aquafina', 'lavie', 'dasani', 'number 1', 'olong', 'o long', 'tra xanh',
-    'nuoc ngot', 'nuoc suoi', 'nuoc khoang', 'nuoc ep', 'nuoc dong chai',
-  ];
-
-  static const List<String> standardRateKeywords = [
-    'coca zero', 'coke zero', 'coca cola zero', 'cocacola zero',
-    'coca khong duong', 'coke khong duong', 'zero sugar',
-    'nuoc suoi', 'nuoc khoang', 'nuoc tinh khiet',
-  ];
-
-  static String normalize(String input) {
-    const from = 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
-    const src  = 'àáạảãâầấậẩẫăằắặẳẵ'
-        'èéẹẻẽêềếệểễ'
-        'ìíịỉĩ'
-        'òóọỏõôồốộổỗơờớợởỡ'
-        'ùúụủũưừứựửữ'
-        'ỳýỵỷỹ'
-        'đ';
-    final sb = StringBuffer();
-    for (final ch in input.toLowerCase().split('')) {
-      final i = src.indexOf(ch);
-      sb.write(i >= 0 ? from[i] : ch);
-    }
-    final plain = sb.toString().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
-    return ' $plain ';
-  }
-
-  static bool _hasAny(String normalized, List<String> keywords) {
-    for (final k in keywords) {
-      if (normalized.contains(k)) return true;
-    }
-    return false;
-  }
-
-  static bool isDrink(String productName) =>
-      _hasAny(normalize(productName), drinkKeywords);
-
-  static bool isStandardRateDrink(String productName) =>
-      _hasAny(normalize(productName), standardRateKeywords);
-
-  static int defaultFor(String productName) {
-    if (!isDrink(productName)) return standard;
-    if (isStandardRateDrink(productName)) return standard;
-    return drink;
   }
 }

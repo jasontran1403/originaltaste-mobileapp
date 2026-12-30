@@ -2,6 +2,7 @@
 
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';   // 2026-12-30 (ý #4): input formatter VAT tự do
 
 import 'package:originaltaste/services/pos_service.dart';
 import 'package:originaltaste/services/admin_service.dart';
@@ -63,6 +64,8 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
   File?   _imgFile;
   String? _existingImageUrl;
   double  _vat              = 0;
+  // 2026-12-30 (ý #4): VAT nhập tự do 0..15%.
+  final TextEditingController _vatCtrl = TextEditingController(text: '0');
   PosCategoryModel? _selCat;
   bool _sellShopee = false;
   bool _sellXanhSm = false;
@@ -70,14 +73,6 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
 
   final List<VariantGroupDraft> _variantGroups = [];
   final List<AddonGroupDraft>   _addonGroups   = [];
-
-  static const _vatOptions = [
-    {'label': '0% - Không chịu thuế', 'value': 0.0},
-    {'label': '5%',  'value': 5.0},
-    {'label': '8%',  'value': 8.0},
-    {'label': '10%', 'value': 10.0},
-    {'label': '12%', 'value': 12.0},
-  ];
 
   bool get _isEdit => widget.product != null;
 
@@ -90,6 +85,7 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
       _priceCtrl.text       = p.basePrice.toStringAsFixed(0);
       _existingImageUrl     = p.imageUrl;
       _vat                  = (p.vatPercent ?? 0).toDouble();
+      _vatCtrl.text         = _vat.toStringAsFixed(0);
       _selCat = widget.categories
           .where((c) => c.id == p.categoryId)
           .firstOrNull;
@@ -123,6 +119,7 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
     _nameCtrl.dispose(); _descCtrl.dispose(); _priceCtrl.dispose();
     _shopeePriceCtrl.dispose(); _grabPriceCtrl.dispose();
     _xanhSmPriceCtrl.dispose();
+    _vatCtrl.dispose();
     super.dispose();
   }
 
@@ -147,7 +144,7 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
         'name':        _nameCtrl.text.trim(),
         'description': _descCtrl.text.trim(),
         'basePrice':   double.tryParse(_priceCtrl.text) ?? 0,
-        'vatPercent':  _vat,
+        'vatPercent':  (int.tryParse(_vatCtrl.text.trim()) ?? 0).clamp(0, 15),
         'categoryId':  _selCat!.id,
         'isShopeeFood': _sellShopee,
         'isGrabFood':   _sellGrab,
@@ -266,11 +263,15 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
                 },
               ),
               const SizedBox(height: 14),
-              // VAT dropdown
-              DropdownButtonFormField<double>(
-                value: _vat,
+              // VAT nhập tự do 0..15% — 2026-12-30 (ý #4), bỏ dropdown mốc cố định.
+              TextFormField(
+                controller: _vatCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: false),
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                style: TextStyle(fontSize: 14, color: posTxtPri(isDark)),
                 decoration: InputDecoration(
-                  labelText: 'Thuế VAT (%)',
+                  labelText: 'Thuế VAT (%) — nhập 0 đến 15',
+                  hintText: 'VD: 8',
                   filled: true, fillColor: posBg(isDark),
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -288,19 +289,17 @@ class _AdminProductFormSheetState extends State<AdminProductFormSheet> {
                   contentPadding: const EdgeInsets.symmetric(
                       horizontal: 14, vertical: 13),
                 ),
-                style: TextStyle(fontSize: 14, color: posTxtPri(isDark)),
-                dropdownColor: posSurface(isDark),
-                items: _vatOptions
-                    .map((o) => DropdownMenuItem<double>(
-                  value: o['value'] as double,
-                  child: Text(o['label'] as String,
-                      style: TextStyle(
-                          fontSize: 14,
-                          color: posTxtPri(isDark))),
-                ))
-                    .toList(),
+                validator: (v) {
+                  final n = int.tryParse((v ?? '').trim());
+                  if (n == null) return 'Nhập thuế VAT (0..15)';
+                  if (n < 0 || n > 15) return 'VAT chỉ từ 0 đến 15%';
+                  return null;
+                },
                 onChanged: (v) {
-                  if (v != null) setState(() => _vat = v);
+                  int n = int.tryParse(v.trim()) ?? 0;
+                  if (n < 0) n = 0;
+                  if (n > 15) n = 15;
+                  _vat = n.toDouble();
                 },
               ),
               const SizedBox(height: 14),

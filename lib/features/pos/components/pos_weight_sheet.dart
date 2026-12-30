@@ -321,46 +321,38 @@ class _PosWeightSheetState extends State<_PosWeightSheet> {
       return sel.copyWith(unitWeightsMap: newMap);
     }).toList();
 
-    // ── Ý 2: bán xé lẻ → dùng giá tay, đánh dấu looseSale ──────
-    // unitWeights đã encode số miếng nên kho trừ đúng; chỉ ghi đè GIÁ.
-    if (_isLoose) {
-      final manual = double.tryParse(_loosePriceCtrl.text.trim()) ?? 0;
-      final loosePrice = PriceOption(
-        discountPercent: 0,
-        price: manual,
-        label: 'Xé lẻ',
-      );
-      Navigator.pop(
-        context,
-        item.copyWith(
-          variantSelections: updatedSelections,
-          selectedPrice: loosePrice,
-          overriddenUnitPrice: manual,
-          looseSale: true,
-        ),
-      );
-      return;
+    // ── Phase #42: auto-calc giá theo định lượng ──────────────────
+    // KHÔNG còn nhánh manual loose price — user chỉ chỉnh định lượng,
+    // giá tự tính = basePrice × actualQty / defaultDeduct.
+    // Khi user override định lượng (hasOverride=true) → set looseSale=true
+    // để HĐ hiển thị "Kg, X"; không override → giữ "Phần/Túi".
+    PriceOption updatedPrice = item.selectedPrice;
+    double? overridePrice;
+    bool hasOverride = false;
+
+    // Detect xem có override nào không (so sánh với default của sheet)
+    for (final sel in updatedSelections) {
+      final origMap = item.variantSelections
+          .firstWhere((s) => s.groupName == sel.groupName,
+          orElse: () => sel)
+          .unitWeightsMap;
+      if (!_mapEquals(origMap, sel.unitWeightsMap)
+          || sel.unitWeightsMap.isNotEmpty) {
+        hasOverride = true;
+        break;
+      }
     }
 
-    // ── Tính giá mới theo định lượng ─────────────────────────
-    // Chỉ tính khi có đúng 1 non-addon ingredient eligible trong _allUnits
-    // (tức là user đang chỉnh 1 variant đơn nguyên liệu)
-    PriceOption updatedPrice = item.selectedPrice;
     final eligibleMap = _getEligibleViMap();
-
-    // Chỉ xử lý khi toàn bộ non-addon units đều thuộc eligible
     final nonAddonUnits = _allUnits.where((u) => !u.isAddon).toList();
     final allNonAddonEligible = nonAddonUnits.isNotEmpty &&
         nonAddonUnits.every((u) => eligibleMap.containsKey(u.ingredientId));
 
     if (allNonAddonEligible && nonAddonUnits.isNotEmpty) {
-      // Nhóm theo ingredientId để lấy unit đầu tiên (vì maxSel==1, chỉ 1 unit)
       final Map<int, _IngredientUnit> firstUnitByIngredient = {};
       for (final u in nonAddonUnits) {
         firstUnitByIngredient.putIfAbsent(u.ingredientId, () => u);
       }
-
-      // Nếu chỉ có 1 ingredient eligible → tính giá theo nó
       if (firstUnitByIngredient.length == 1) {
         final ingredientId = firstUnitByIngredient.keys.first;
         final unit         = firstUnitByIngredient[ingredientId]!;
@@ -369,15 +361,19 @@ class _PosWeightSheetState extends State<_PosWeightSheet> {
         if (vi.stockDeductPerUnit > 0) {
           final actualQty = unit.finalWeight;
           final deduct    = vi.stockDeductPerUnit;
-          final basePrice = item.selectedPrice.price;
+          // Giá gốc 1 phần (default) — dùng product.basePrice để tránh bị bẻ
+          // bởi lần override trước đó (vì item.selectedPrice.price có thể đã
+          // được rewrite thành 125k ở lần save trước).
+          final basePrice = item.product.basePrice;
 
           final newPrice = (basePrice * actualQty / deduct).roundToDouble();
 
           updatedPrice = PriceOption(
             discountPercent: item.selectedPrice.discountPercent,
             price:           newPrice,
-            label:           item.selectedPrice.label,
+            label:           hasOverride ? 'Xé lẻ' : item.selectedPrice.label,
           );
+          if (hasOverride) overridePrice = newPrice;
         }
       }
     }
@@ -385,10 +381,27 @@ class _PosWeightSheetState extends State<_PosWeightSheet> {
     Navigator.pop(
       context,
       item.copyWith(
-        variantSelections: updatedSelections,
-        selectedPrice:     updatedPrice,
+        variantSelections:   updatedSelections,
+        selectedPrice:       updatedPrice,
+        overriddenUnitPrice: overridePrice,
+        looseSale:           hasOverride && _isLoose,
       ),
     );
+  }
+
+  /// Phase #42 — so sánh 2 Map<int, List<double>> theo value.
+  bool _mapEquals(Map<int, List<double>> a, Map<int, List<double>> b) {
+    if (a.length != b.length) return false;
+    for (final k in a.keys) {
+      if (!b.containsKey(k)) return false;
+      final av = a[k]!;
+      final bv = b[k]!;
+      if (av.length != bv.length) return false;
+      for (int i = 0; i < av.length; i++) {
+        if ((av[i] - bv[i]).abs() > 0.0001) return false;
+      }
+    }
+    return true;
   }
 
   // ── Build ─────────────────────────────────────────────────────
@@ -444,7 +457,8 @@ class _PosWeightSheetState extends State<_PosWeightSheet> {
               ),
             ),
           const SizedBox(height: 12),
-          if (_isLoose) _buildLoosePriceField(isDark, accent),
+          // Phase #42 — ẨN field "nhập giá bán": giá tự tính theo định lượng.
+          // if (_isLoose) _buildLoosePriceField(isDark, accent),
           _buildFooter(isDark, accent),
           const SizedBox(height: 4),
         ]),
@@ -688,7 +702,7 @@ class _PosWeightSheetState extends State<_PosWeightSheet> {
               hintText: '0',
               suffixText: 'đ',
               contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               filled: true,
               fillColor: isDark ? const Color(0xFF2A2A2A) : Colors.white,
               border: OutlineInputBorder(
@@ -711,56 +725,56 @@ class _PosWeightSheetState extends State<_PosWeightSheet> {
   }
 
   Widget _buildFooter(bool isDark, Color accent) {    return Row(children: [
-      Expanded(
-        child: OutlinedButton(
-          onPressed: _resetAll,
-          style: OutlinedButton.styleFrom(
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            side: const BorderSide(color: Colors.red),
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10)),
-          ),
-          child: const Text('Reset',
-              style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.red)),
+    Expanded(
+      child: OutlinedButton(
+        onPressed: _resetAll,
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          side: const BorderSide(color: Colors.red),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10)),
+        ),
+        child: const Text('Reset',
+            style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: Colors.red)),
+      ),
+    ),
+    const SizedBox(width: 8),
+    Expanded(
+      child: OutlinedButton.icon(
+        onPressed: _autoFill,
+        icon: const Icon(Icons.auto_fix_high, size: 16),
+        label: const Text('Auto',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          side: BorderSide(color: Colors.blue[700]!),
+          foregroundColor: Colors.blue[700],
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10)),
         ),
       ),
-      const SizedBox(width: 8),
-      Expanded(
-        child: OutlinedButton.icon(
-          onPressed: _autoFill,
-          icon: const Icon(Icons.auto_fix_high, size: 16),
-          label: const Text('Auto',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-          style: OutlinedButton.styleFrom(
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            side: BorderSide(color: Colors.blue[700]!),
-            foregroundColor: Colors.blue[700],
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10)),
-          ),
+    ),
+    const SizedBox(width: 8),
+    Expanded(
+      child: ElevatedButton(
+        onPressed: _confirm,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: accent,
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10)),
         ),
+        child: const Text('Xác nhận',
+            style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: Colors.white)),
       ),
-      const SizedBox(width: 8),
-      Expanded(
-        child: ElevatedButton(
-          onPressed: _confirm,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: accent,
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10)),
-          ),
-          child: const Text('Xác nhận',
-              style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white)),
-        ),
-      ),
-    ]);
+    ),
+  ]);
   }
 }
 

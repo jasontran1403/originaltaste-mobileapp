@@ -104,18 +104,37 @@ class NetworkImageViewer extends StatelessWidget {
     }
   }
 
+  /// Phase #26 — fallback sạch, KHÔNG hiện chữ "Không tải được ảnh"
+  /// (dễ gây rối UI list card). Thay bằng gradient box dịu + icon mờ,
+  /// giữ đúng kích thước yêu cầu để layout không "nhảy".
   Widget _defaultError(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(Icons.broken_image_rounded,
-            size: 48, color: cs.error.withOpacity(0.7)),
-        const SizedBox(height: 8),
-        Text('Không tải được ảnh',
-            style: TextStyle(fontSize: 12, color: cs.error.withOpacity(0.8))),
-      ],
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      height: height,
+      width: width,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDark
+              ? const [Color(0xFF1E293B), Color(0xFF0F172A)]
+              : const [Color(0xFFF4F6FA), Color(0xFFE5E7EB)],
+        ),
+      ),
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.image_outlined,
+        size: _iconSizeFor(width, height),
+        color: (isDark ? Colors.white : Colors.black).withOpacity(0.18),
+      ),
     );
+  }
+
+  /// Tính icon size vừa phải theo box; min 16, max 56.
+  double _iconSizeFor(double? w, double? h) {
+    final base = (w ?? h ?? 56);
+    if (base <= 0) return 24;
+    return (base * 0.4).clamp(16.0, 56.0);
   }
 }
 

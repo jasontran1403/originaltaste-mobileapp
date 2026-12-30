@@ -12,6 +12,7 @@ import '../data/models/pos/pos_product_model.dart';
 import '../data/models/pos/pos_shift_model.dart';
 import '../data/models/pos/pos_order_model.dart';
 import '../data/models/pos/pos_cart_model.dart';
+import '../data/models/pos/combo_line_template_model.dart';
 import '../data/network/dio_client.dart';
 import '../data/storage/session_storage.dart';
 import 'file_helper.dart';
@@ -240,11 +241,13 @@ class PosService {
   Future<PosCategoryModel> createCategory({
     required String name,
     bool    singlePrice  = false,
+    bool    isCombo      = false,
     int     displayOrder = 0,
     String? imageUrl,
   }) async {
     final body = <String, dynamic>{
-      'name': name, 'singlePrice': singlePrice, 'displayOrder': displayOrder,
+      'name': name, 'singlePrice': singlePrice, 'isCombo': isCombo,
+      'displayOrder': displayOrder,
       if (imageUrl != null) 'imageUrl': imageUrl,
     };
     final res = await DioClient.instance.post<PosCategoryModel>(
@@ -269,6 +272,83 @@ class PosService {
   Future<void> deleteCategory(int id) async {
     final res = await DioClient.instance.delete('$_base/categories/$id');
     if (!res.isSuccess) throw Exception(res.message);
+  }
+
+  // ── Combo Line Templates (Phase 6) ─────────────────────────────
+  Future<List<ComboLineTemplateModel>> listComboLineTemplates({
+    bool includeInactive = false,
+    TemplateType? type,
+  }) async {
+    final qp = <String, String>{'includeInactive': '$includeInactive'};
+    if (type != null) qp['type'] = templateTypeApi(type);
+    final res = await DioClient.instance.get<List<ComboLineTemplateModel>>(
+      '$_base/combo-line-templates',
+      queryParams: qp,
+      fromData: (d) => _asList(d)
+          .map((e) => ComboLineTemplateModel.fromJson(_asMap(e)))
+          .toList(),
+    );
+    if (res.isSuccess && res.data != null) return res.data!;
+    throw Exception(res.message);
+  }
+
+  Future<ComboLineTemplateModel> getComboLineTemplate(int id) async {
+    final res = await DioClient.instance.get<ComboLineTemplateModel>(
+      '$_base/combo-line-templates/$id',
+      fromData: (d) => ComboLineTemplateModel.fromJson(_asMap(d)),
+    );
+    if (res.isSuccess && res.data != null) return res.data!;
+    throw Exception(res.message);
+  }
+
+  Future<ComboLineTemplateModel> createComboLineTemplate(
+      CreateComboLineTemplateRequest req) async {
+    final res = await DioClient.instance.post<ComboLineTemplateModel>(
+      '$_base/combo-line-templates',
+      body: req.toJson(),
+      fromData: (d) => ComboLineTemplateModel.fromJson(_asMap(d)),
+    );
+    if (res.isSuccess && res.data != null) return res.data!;
+    throw Exception(res.message);
+  }
+
+  Future<ComboLineTemplateModel> updateComboLineTemplate(
+      int id, CreateComboLineTemplateRequest req) async {
+    final res = await DioClient.instance.put<ComboLineTemplateModel>(
+      '$_base/combo-line-templates/$id',
+      body: req.toJson(),
+      fromData: (d) => ComboLineTemplateModel.fromJson(_asMap(d)),
+    );
+    if (res.isSuccess && res.data != null) return res.data!;
+    throw Exception(res.message);
+  }
+
+  Future<void> deleteComboLineTemplate(int id) async {
+    final res = await DioClient.instance.delete('$_base/combo-line-templates/$id');
+    if (!res.isSuccess) throw Exception(res.message);
+  }
+
+  /// Phase 6.1 — Thêm 1 ingredient vào POOL/GROUP có sẵn (cho phép cả khi inUse).
+  Future<ComboLineTemplateModel> addMemberToTemplate(int templateId, {
+    required int ingredientId,
+    double quantityPerPortion = 1,
+    double linePriceShare = 0,
+    String? invoiceNameOverride,
+  }) async {
+    final body = <String, dynamic>{
+      'ingredientId': ingredientId,
+      'quantityPerPortion': quantityPerPortion,
+      'linePriceShare': linePriceShare,
+      if (invoiceNameOverride != null && invoiceNameOverride.isNotEmpty)
+        'invoiceNameOverride': invoiceNameOverride,
+    };
+    final res = await DioClient.instance.post<ComboLineTemplateModel>(
+      '$_base/combo-line-templates/$templateId/members',
+      body: body,
+      fromData: (d) => ComboLineTemplateModel.fromJson(_asMap(d)),
+    );
+    if (res.isSuccess && res.data != null) return res.data!;
+    throw Exception(res.message);
   }
 
   // ── Products ──────────────────────────────────────────────────
@@ -456,6 +536,19 @@ class PosService {
     throw Exception(res.message);
   }
 
+  /// Phase #15 — Lấy ca theo KHOẢNG ngày (from..to, yyyy-MM-dd).
+  Future<List<PosShiftModel>> getShiftsByRange(String from, String to) async {
+    final res = await DioClient.instance.get<List<PosShiftModel>>(
+      '$_base/shifts',
+      queryParams: {'from': from, 'to': to},
+      fromData: (d) => _asList(d)
+          .map((e) => PosShiftModel.fromJson(_asMap(e)))
+          .toList(),
+    );
+    if (res.isSuccess && res.data != null) return res.data!;
+    throw Exception(res.message);
+  }
+
   Future<Map<String, dynamic>> getLastClose(int shiftId) async {
     final res = await DioClient.instance.get<Map<String, dynamic>>(
       '$_base/shifts/$shiftId/last-close',
@@ -494,7 +587,8 @@ class PosService {
     double? manualDiscountAmount,
     String? voucherCode,
     String? appOrderCode,
-    bool? requestInvoice,              // ❖ THÊM: khách yêu cầu xuất hóa đơn?
+    bool? requestInvoice,              // ❖ khách yêu cầu xuất hóa đơn?
+    String? clientRequestId,           // Phase 6.2 (Fix #8) — UUID idempotency
   }) async {
 
     // Convert CartItem to the format expected by backend
@@ -508,6 +602,11 @@ class PosService {
       // Add optional fields
       if (cartItem.note != null && cartItem.note!.isNotEmpty) {
         itemMap['note'] = cartItem.note;
+      }
+
+      // Phase 6.2 — gộp/tách combo cho món là combo
+      if (cartItem.comboSplitMode != null && cartItem.comboSplitMode!.isNotEmpty) {
+        itemMap['comboSplitMode'] = cartItem.comboSplitMode;
       }
 
       // IMPORTANT: Send overridden price if exists
@@ -621,6 +720,11 @@ class PosService {
 
     if (requestInvoice == true) body['requestInvoice'] = true;
 
+    // Phase 6.2 (Fix #8) — idempotency key
+    if (clientRequestId != null && clientRequestId.isNotEmpty) {
+      body['clientRequestId'] = clientRequestId;
+    }
+
     final res = await DioClient.instance.post<PosOrderModel>(
       '$_base/orders',
       body: body,
@@ -701,10 +805,35 @@ class PosService {
 
   // 2026-11-20: Sync 1 đơn (store nguồn, vd store 6) → copy sang store xuất
   //   hóa đơn (vd store 9) với hậu tố -CP. Idempotent ở BE.
-  Future<void> syncOrderInvoice(int orderId, {List<Map<String, dynamic>>? items}) async {
+  // Phase 6.2 — thêm comboSplitMode option.
+  // Phase #24 — thêm removedItemIds (bỏ món khỏi giỏ trước đồng bộ).
+  // Phase #35 — thêm invoiceOverride (cho user override thông tin xuất HĐ:
+  //   tên người mua, MST, tên công ty, địa chỉ) để đổi B2C → B2B hoặc
+  //   thay info so với đơn gốc. Chỉ áp cho bản copy, KHÔNG sửa đơn gốc.
+  Future<void> syncOrderInvoice(
+      int orderId, {
+        List<Map<String, dynamic>>? items,
+        String? comboSplitMode,       // 'MERGED' | 'SPLIT' | null
+        List<int>? removedItemIds,    // Phase #24 — ids item bỏ khỏi giỏ
+        Map<String, dynamic>? invoiceOverride,  // Phase #35
+        bool bakeBillDiscount = false,          // Phase #14 — giảm vào món, bỏ dòng CK
+      }) async {
+    final body = <String, dynamic>{};
+    if (items != null) body['items'] = items;
+    if (bakeBillDiscount) body['bakeBillDiscount'] = true;
+    if (comboSplitMode != null && comboSplitMode.isNotEmpty) {
+      body['comboSplitMode'] = comboSplitMode;
+    }
+    if (removedItemIds != null && removedItemIds.isNotEmpty) {
+      body['removedItemIds'] = removedItemIds;
+    }
+    // Phase #35
+    if (invoiceOverride != null) {
+      body['invoiceOverride'] = invoiceOverride;
+    }
     final res = await DioClient.instance.post(
       '$_base/orders/$orderId/sync-invoice',
-      body: items == null ? null : {'items': items},
+      body: body.isEmpty ? null : body,
     );
     if (!res.isSuccess) {
       throw Exception(res.message.isNotEmpty ? res.message : 'Không đồng bộ được đơn');
@@ -761,6 +890,35 @@ class PosService {
     );
     if (res.isSuccess && res.data != null) return res.data!;
     return [];
+  }
+
+  /// Phase 6.2 — Xóa 1 mục nhập kho (1 dòng NL) trong ca đang mở.
+  Future<void> deleteStockImportItem(int importId) async {
+    final res = await DioClient.instance.delete(
+      '$_base/shifts/stock-import/$importId',
+    );
+    if (!res.isSuccess) {
+      throw Exception(res.message.isNotEmpty ? res.message : 'Không xóa được mục nhập');
+    }
+  }
+
+  /// Phase 6.2 + #26 — Xóa cả 1 BATCH nhập kho (tất cả NL nhập cùng lúc).
+  /// Phase #26: bắt buộc nhập [passcode] — BE validate khớp store.posPasscode
+  /// mới cho xóa (chống thao tác nhầm / phá hỏng số liệu kho).
+  /// Trả về số mục đã xóa.
+  Future<int> deleteStockImportBatch(int importedAt, String passcode) async {
+    final res = await DioClient.instance.delete<Map<String, dynamic>>(
+      '$_base/shifts/stock-import/batch/$importedAt',
+      body: {'passcode': passcode},
+      fromData: (d) => _asMap(d),
+    );
+    if (!res.isSuccess) {
+      throw Exception(res.message.isNotEmpty ? res.message : 'Không xóa được batch');
+    }
+    final removed = res.data?['removed'];
+    if (removed is int) return removed;
+    if (removed is num) return removed.toInt();
+    return 0;
   }
 
   // ── Reports (Telegram export) ─────────────────────────────────
