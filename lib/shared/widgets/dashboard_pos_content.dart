@@ -863,6 +863,8 @@ class _DashboardPosContentState extends ConsumerState<DashboardPosContent> {
       title:   'Top sản phẩm',
       icon:    Icons.fastfood_outlined,
       headers: const ['Sản phẩm', 'SL', 'Doanh thu'],
+      // Phase #26 — top 20 (BE trả 20); tablet nằm ngang tách 2 cột 1-10 | 11-20.
+      splitWhenWide: true,
       rows: d.topProducts.map((p) => [
         p.productName,
         fmtNum(p.totalQuantity),

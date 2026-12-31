@@ -397,7 +397,7 @@ class _DashboardRestaurantContentState extends ConsumerState<DashboardRestaurant
               ? Center(child: Text('Không có dữ liệu',
               style: Theme.of(context).textTheme.bodySmall))
               : SfCartesianChart(
-              enableAxisAnimation: false,
+            enableAxisAnimation: false,
             primaryXAxis: CategoryAxis(labelRotation: -30,
                 majorGridLines: const MajorGridLines(width: 0)),
             primaryYAxis: NumericAxis(
@@ -656,6 +656,8 @@ class _DashboardRestaurantContentState extends ConsumerState<DashboardRestaurant
       DashboardTopTable(
         title: 'Top sản phẩm', icon: Icons.fastfood_outlined,
         headers: const ['Sản phẩm', 'SL', 'Doanh thu'],
+        // Phase #25 — top 20 (BE trả 20); tablet nằm ngang tách 2 cột 1-10 | 11-20.
+        splitWhenWide: true,
         rows: d.topProducts.map((p) => [
           p.productName, fmtNum(p.totalQuantity), fmtCurrency(p.totalRevenue),
         ]).toList(),

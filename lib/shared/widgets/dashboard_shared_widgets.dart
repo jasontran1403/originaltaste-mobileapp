@@ -647,22 +647,80 @@ class DashboardTopTable extends StatelessWidget {
   final List<String>      headers;
   final List<List<String>> rows;
 
+  /// Phase #25 — true: khi là TABLET nằm NGANG thì tách danh sách thành 2 cột
+  /// cạnh nhau (cột trái rank 1..mid, cột phải rank mid+1..n). Điện thoại &
+  /// tablet DỌC vẫn 1 cột. Mặc định false (các bảng khác giữ nguyên 1 cột).
+  final bool splitWhenWide;
+
   const DashboardTopTable({
     super.key,
     required this.title,
     required this.icon,
     required this.headers,
     required this.rows,
+    this.splitWhenWide = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final isDark   = Theme.of(context).brightness == Brightness.dark;
-    final isNarrow = MediaQuery.sizeOf(context).width < 600;
+    final size     = MediaQuery.sizeOf(context);
+    final isNarrow = size.width < 600;
     final primary  = isDark ? AppColors.primary : AppColors.primaryDark;
     final border   = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final cardBg   = isDark ? AppColors.darkCard : AppColors.lightCard;
     final secondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+
+    // Phase #25 — Tách 2 cột CHỈ khi: bật splitWhenWide + là tablet
+    // (shortestSide >= 600, nên điện thoại nằm ngang KHÔNG tính) + đang NẰM
+    // NGANG. Mọi trường hợp còn lại (điện thoại, tablet dọc) → 1 cột như cũ.
+    final isTablet    = size.shortestSide >= 600;
+    final isLandscape = size.width > size.height;
+    final twoCol      = splitWhenWide && isTablet && isLandscape && rows.length > 1;
+
+    // Thân bảng (header + các dòng) cho 1 danh sách con; rank bắt đầu từ
+    // rankOffset+1. Dùng chung cho chế độ 1 cột & từng cột của chế độ 2 cột.
+    Widget buildBody(List<List<String>> rs, int rankOffset) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _tableRow(headers, isHeader: true,
+            primary: primary, secondary: secondary, isNarrow: isNarrow,
+            isDark: isDark),
+        Divider(height: 0, color: border),
+        if (rs.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Center(child: Text('Không có dữ liệu',
+                style: TextStyle(fontSize: 12, color: secondary))),
+          )
+        else
+          ...rs.asMap().entries.map((e) => Column(children: [
+            _tableRow(e.value, rank: rankOffset + e.key + 1,
+                primary: primary, secondary: secondary, isNarrow: isNarrow,
+                isDark: isDark),
+            if (e.key < rs.length - 1)
+              Divider(height: 0, color: border.withOpacity(0.5)),
+          ])),
+      ]);
+    }
+
+    final Widget bodyArea;
+    if (twoCol) {
+      final mid   = (rows.length / 2).ceil();   // 20 → 10: trái 1-10, phải 11-20
+      final left  = rows.sublist(0, mid);
+      final right = rows.sublist(mid);
+      bodyArea = IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: buildBody(left, 0)),
+            VerticalDivider(width: 1, thickness: 1, color: border),
+            Expanded(child: buildBody(right, mid)),
+          ],
+        ),
+      );
+    } else {
+      bodyArea = buildBody(rows, 0);
+    }
 
     return Container(
       decoration: BoxDecoration(
@@ -684,24 +742,7 @@ class DashboardTopTable extends StatelessWidget {
           ]),
         ),
         Divider(height: 0, color: border),
-        _tableRow(headers, isHeader: true,
-            primary: primary, secondary: secondary, isNarrow: isNarrow,
-            isDark: isDark),
-        Divider(height: 0, color: border),
-        if (rows.isEmpty)
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Center(child: Text('Không có dữ liệu',
-                style: TextStyle(fontSize: 12, color: secondary))),
-          )
-        else
-          ...rows.asMap().entries.map((e) => Column(children: [
-            _tableRow(e.value, rank: e.key + 1,
-                primary: primary, secondary: secondary, isNarrow: isNarrow,
-                isDark: isDark),
-            if (e.key < rows.length - 1)
-              Divider(height: 0, color: border.withOpacity(0.5)),
-          ])),
+        bodyArea,
       ]),
     );
   }

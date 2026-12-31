@@ -278,6 +278,7 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
     final removedIds = (result['removedItemIds'] as List?)?.cast<int>();
     final invoiceOverride = result['invoiceOverride'] as Map<String, dynamic>?;  // Phase #35
     final bakeBillDiscount = result['bakeBillDiscount'] == true;  // Phase #14
+    final invoiceTotal = (result['invoiceTotal'] as num?)?.round();  // Phase #20
     // Phase #11 — Mark syncing, disable nút ngay lập tức (optimistic).
     setState(() => _syncingIds.add(order.id));
     try {
@@ -288,6 +289,7 @@ class _ShiftHistoryTabState extends State<_ShiftHistoryTab>
         removedItemIds: removedIds,  // Phase #24
         invoiceOverride: invoiceOverride,  // Phase #35
         bakeBillDiscount: bakeBillDiscount,  // Phase #14
+        invoiceTotal: invoiceTotal,  // Phase #20 — ép tổng HĐ theo sheet
       );
       if (!mounted) return;
       messenger.showSnackBar(SnackBar(
@@ -3829,6 +3831,9 @@ class _SyncInvoiceSheetState extends State<_SyncInvoiceSheet> {
       'invoiceOverride': _buildInvoiceOverride(),  // Phase #35 — null nếu toggle off
       // Phase #14 — chỉ gửi true khi đơn có CK tổng bill và user chọn giảm vào món.
       'bakeBillDiscount': _billDiscount > 0 && _bakeBillDiscount,
+      // Phase #20 — tổng HĐ chính thức = tổng đang hiển thị trên sheet (đã gồm
+      // sửa giá món). BE ép finalAmount bản copy = số này, không về giá gốc.
+      'invoiceTotal': _displayTotal.round(),
     });
   }
 

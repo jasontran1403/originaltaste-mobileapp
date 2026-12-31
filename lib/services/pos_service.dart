@@ -817,6 +817,7 @@ class PosService {
         List<int>? removedItemIds,    // Phase #24 — ids item bỏ khỏi giỏ
         Map<String, dynamic>? invoiceOverride,  // Phase #35
         bool bakeBillDiscount = false,          // Phase #14 — giảm vào món, bỏ dòng CK
+        int? invoiceTotal,                      // Phase #20 — tổng HĐ chính thức (= _displayTotal)
       }) async {
     final body = <String, dynamic>{};
     if (items != null) body['items'] = items;
@@ -830,6 +831,11 @@ class PosService {
     // Phase #35
     if (invoiceOverride != null) {
       body['invoiceOverride'] = invoiceOverride;
+    }
+    // Phase #20 — tổng HĐ chính thức (đã gồm sửa giá món). BE dùng làm
+    // finalAmount bản copy; nâng giá 25k→35k thì tổng HĐ = 143k, không ép về 133k.
+    if (invoiceTotal != null && invoiceTotal > 0) {
+      body['invoiceTotal'] = invoiceTotal;
     }
     final res = await DioClient.instance.post(
       '$_base/orders/$orderId/sync-invoice',
